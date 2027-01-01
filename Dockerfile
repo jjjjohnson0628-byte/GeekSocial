@@ -2,15 +2,13 @@ FROM eclipse-temurin:17-jdk
 
 WORKDIR /app
 
-# Copy only the server files (no JavaFX dependency)
-COPY SocialAppServer.java NetworkClient.java ./
-COPY lib/ ./lib/
+COPY PasswordHasher.java Validation.java Models.java DataStore.java ./
+COPY FileDataStore.java PostgresDataStore.java DataStores.java SocialAppServer.java ./
+COPY lib/gson-2.10.1.jar lib/postgresql-42.7.7.jar ./lib/
 
-# Compile only the server files (no JavaFX needed for server)
-RUN javac -cp "lib/*" NetworkClient.java SocialAppServer.java
+RUN javac -cp "lib/*" PasswordHasher.java Validation.java Models.java DataStore.java \
+    FileDataStore.java PostgresDataStore.java DataStores.java SocialAppServer.java
 
-# Expose port
 EXPOSE 8080
 
-# Run the server
-CMD java -cp ".:lib/*" SocialAppServer
+CMD ["java", "-cp", ".:lib/*", "SocialAppServer"]

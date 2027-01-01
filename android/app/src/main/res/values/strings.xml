@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">GeekSocial</string>
+    <string name="login_title">Welcome - Please Login</string>
+    <string name="username">Username:</string>
+    <string name="password">Password:</string>
+    <string name="login">Login</string>
+    <string name="signup">Sign Up</string>
+    <string name="post">Post</string>
+    <string name="messages">Messages</string>
+    <string name="logout">Logout</string>
+    <string name="refresh">Refresh</string>
+    <string name="comments">Comments</string>
+    <string name="send">Send</string>
+    <string name="later_work">Camera and live streaming are not in this first Android release.</string>
+</resources>

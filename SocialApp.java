@@ -96,7 +96,8 @@ class MainWindow extends JFrame {
         JMenuBar menuBar = new JMenuBar();
         JMenu modeMenu = new JMenu("Mode");
         
-        JCheckBoxMenuItem networkToggle = new JCheckBoxMenuItem("Enable Online Mode", false);
+        JCheckBoxMenuItem networkToggle = new JCheckBoxMenuItem("Enable Online Mode", true);
+        NetworkClient.enableNetwork(true);
         networkToggle.addActionListener(e -> {
             boolean enabled = networkToggle.isSelected();
             NetworkClient.enableNetwork(enabled);
@@ -104,13 +105,10 @@ class MainWindow extends JFrame {
             if(enabled && !NetworkClient.isServerAvailable()) {
                 JOptionPane.showMessageDialog(this, 
                     "Server not available!\n\n" +
-                    "Local: http://127.0.0.1:8080\n" +
-                    "Cloud: Set SOCIAL_APP_SERVER environment variable\n\n" +
-                    "Make sure the server is running!", 
+                    "Cloud: " + NetworkClient.getServerBase() + "\n" +
+                    "Local: http://127.0.0.1:8080 (set LOCAL_SERVER=true)\n\n" +
+                    "The free Render server can take a minute to wake up. Try again shortly.", 
                     "Connection Error", JOptionPane.WARNING_MESSAGE);
-                networkToggle.setSelected(false);
-                NetworkClient.enableNetwork(false);
-                updateNetworkStatus();
             }
         });
         modeMenu.add(networkToggle);
@@ -135,6 +133,10 @@ class MainWindow extends JFrame {
         
         add(mainPanel);
         layout.show(root, "login");
+        updateNetworkStatus();
+        if(!NetworkClient.isServerAvailable()) {
+            networkStatus.setText("Online Mode (server waking up or unavailable)");
+        }
     }
 
     void updateNetworkStatus() {
@@ -170,6 +172,7 @@ class MainWindow extends JFrame {
 // ============================================================
 class LoginPanel extends JPanel {
     public LoginPanel(MainWindow window) {
+        setName("login");
         setLayout(null);
 	setOpaque(true);
 	setBackground(theme.BackG);
@@ -212,11 +215,19 @@ class LoginPanel extends JPanel {
         loginBtn.addActionListener(e -> {
             String u = username.getText().trim();
             String p = new String(password.getPassword());
-            if (UserStore.validate(u, p)) {
-                window.setCurrentUser(u);
-                window.show("feed");
-            } else {
-                JOptionPane.showMessageDialog(this, "Invalid username or password", "Login Failed", JOptionPane.ERROR_MESSAGE);
+            if (u.isEmpty() || p.isEmpty()) {
+                JOptionPane.showMessageDialog(this, "Username and password cannot be empty", "Login Failed", JOptionPane.ERROR_MESSAGE);
+                return;
+            }
+            try {
+                if (UserStore.validate(u, p)) {
+                    window.setCurrentUser(u);
+                    window.show("feed");
+                } else {
+                    JOptionPane.showMessageDialog(this, "Invalid username or password", "Login Failed", JOptionPane.ERROR_MESSAGE);
+                }
+            } catch(Exception ex) {
+                JOptionPane.showMessageDialog(this, "Could not reach the server:\n" + ex.getMessage(), "Login Failed", JOptionPane.ERROR_MESSAGE);
             }
         });
         add(loginBtn);
@@ -261,8 +272,20 @@ class SignupPanel {
             JOptionPane.showMessageDialog(window, "Passwords do not match", "Error", JOptionPane.ERROR_MESSAGE);
             return;
         }
-        if (!UserStore.register(u,p)) {
-            JOptionPane.showMessageDialog(window, "Username already taken", "Error", JOptionPane.ERROR_MESSAGE);
+        try {
+            Validation.requireUsername(u);
+            Validation.requirePassword(p);
+        } catch(IllegalArgumentException ex) {
+            JOptionPane.showMessageDialog(window, ex.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
+            return;
+        }
+        try {
+            if (!UserStore.register(u,p)) {
+                JOptionPane.showMessageDialog(window, "Username already taken", "Error", JOptionPane.ERROR_MESSAGE);
+                return;
+            }
+        } catch(Exception ex) {
+            JOptionPane.showMessageDialog(window, "Could not create account:\n" + ex.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
             return;
         }
 
@@ -285,7 +308,7 @@ class UserStore {
             boolean updated = false;
             for (User u : users.values()) {
                 if (u.passwordHash == null) { 
-                    u.passwordHash = User.hash("changeme"); // default password for old users
+                    u.passwordHash = PasswordHasher.hash("changeme");
                     updated = true;
                 }
                 if (u.followers == null) {
@@ -302,12 +325,12 @@ class UserStore {
     }
 
     public static boolean register(String username, String password) {
-        try {
-            if (NetworkClient.isNetworkEnabled()) {
+        if (NetworkClient.isNetworkEnabled()) {
+            try {
                 return NetworkClient.registerUser(username, password);
+            } catch(Exception e) {
+                throw new RuntimeException(e.getMessage(), e);
             }
-        } catch(Exception e) {
-            System.out.println("Network error: " + e.getMessage() + " - falling back to local mode");
         }
         
         if (users.containsKey(username)) return false;
@@ -318,17 +341,25 @@ class UserStore {
     }
 
     public static boolean validate(String username, String password) {
-        try {
-            if (NetworkClient.isNetworkEnabled()) {
+        if (NetworkClient.isNetworkEnabled()) {
+            try {
                 return NetworkClient.loginUser(username, password) != null;
+            } catch(Exception e) {
+                if (e.getMessage() != null && e.getMessage().toLowerCase().contains("invalid")) {
+                    return false;
+                }
+                throw new RuntimeException(e.getMessage(), e);
             }
-        } catch(Exception e) {
-            System.out.println("Network error: " + e.getMessage() + " - falling back to local mode");
         }
         
         User u = users.get(username);
         if (u == null || u.passwordHash == null) return false;
-        return u.passwordHash.equals(User.hash(password));
+        boolean ok = PasswordHasher.verify(password, u.passwordHash);
+        if (ok && PasswordHasher.needsRehash(u.passwordHash)) {
+            u.passwordHash = PasswordHasher.hash(password);
+            save();
+        }
+        return ok;
     }
 
     public static User getUser(String username) {
@@ -382,6 +413,39 @@ class UserStore {
         return users.values();
     }
 
+    public static void follow(String follower, String followee) {
+        if (NetworkClient.isNetworkEnabled()) {
+            try {
+                NetworkClient.followUser(follower, followee);
+                return;
+            } catch(Exception e) {
+                throw new RuntimeException(e.getMessage(), e);
+            }
+        }
+        User a = users.get(follower);
+        User b = users.get(followee);
+        if (a == null || b == null) return;
+        if (!a.following.contains(followee)) a.following.add(followee);
+        if (!b.followers.contains(follower)) b.followers.add(follower);
+        save();
+    }
+
+    public static void unfollow(String follower, String followee) {
+        if (NetworkClient.isNetworkEnabled()) {
+            try {
+                NetworkClient.unfollowUser(follower, followee);
+                return;
+            } catch(Exception e) {
+                throw new RuntimeException(e.getMessage(), e);
+            }
+        }
+        User a = users.get(follower);
+        User b = users.get(followee);
+        if (a != null) a.following.remove(followee);
+        if (b != null) b.followers.remove(follower);
+        save();
+    }
+
     public static void save() {
         try {
             if (NetworkClient.isNetworkEnabled()) {
@@ -400,7 +464,8 @@ class UserStore {
         if (!FILE.exists()) return new HashMap<>();
         try (Reader r = new FileReader(FILE)) {
             Type t = new TypeToken<Map<String,User>>(){}.getType();
-            return gson.fromJson(r, t);
+            Map<String, User> loaded = gson.fromJson(r, t);
+            return loaded == null ? new HashMap<>() : loaded;
         } catch(Exception e){ e.printStackTrace(); return new HashMap<>(); }
     }
 }
@@ -419,20 +484,14 @@ class User {
     public User(String username, String password) {
         this.username = username;
         this.displayName = username;
-        this.passwordHash = hash(password);
+        this.passwordHash = PasswordHasher.hash(password);
         this.profilePhoto = null;
         this.followers = new ArrayList<>();
         this.following = new ArrayList<>();
     }
 
     public static String hash(String password) {
-        try {
-            MessageDigest md = MessageDigest.getInstance("SHA-256");
-            byte[] bytes = md.digest(password.getBytes(StandardCharsets.UTF_8));
-            StringBuilder sb = new StringBuilder();
-            for(byte b: bytes) sb.append(String.format("%02x", b));
-            return sb.toString();
-        } catch(Exception e){ throw new RuntimeException(e); }
+        return PasswordHasher.hash(password);
     }
 }
 
@@ -500,6 +559,11 @@ class ProfilePanel extends JPanel {
     void loadUser(String username) {
         currentUser = username;
         User u = UserStore.getUser(username);
+        if (u == null) {
+            displayNameField.setText(username == null ? "" : username);
+            photoLabel.setIcon(null);
+            return;
+        }
         displayNameField.setText(u.displayName);
         if (u.profilePhoto!=null) {
             photoLabel.setIcon(new ImageIcon(new ImageIcon(u.profilePhoto).getImage().getScaledInstance(200,200,Image.SCALE_SMOOTH)));
@@ -512,16 +576,38 @@ class ProfilePanel extends JPanel {
         int result = chooser.showOpenDialog(this);
         if(result==JFileChooser.APPROVE_OPTION){
             User u = UserStore.getUser(currentUser);
+            if (u == null) return;
             u.profilePhoto = chooser.getSelectedFile().getAbsolutePath();
             photoLabel.setIcon(new ImageIcon(new ImageIcon(u.profilePhoto).getImage().getScaledInstance(200,200,Image.SCALE_SMOOTH)));
-            UserStore.save();
+            if (NetworkClient.isNetworkEnabled()) {
+                try {
+                    NetworkClient.updateUser(currentUser, u.displayName, u.profilePhoto);
+                } catch(Exception ex) {
+                    JOptionPane.showMessageDialog(this, "Could not save photo online:\n" + ex.getMessage());
+                }
+            } else {
+                UserStore.save();
+            }
         }
     }
 
     private void saveProfile() {
         User u = UserStore.getUser(currentUser);
+        if (u == null) {
+            JOptionPane.showMessageDialog(this,"Could not load profile");
+            return;
+        }
         u.displayName = displayNameField.getText().trim();
-        UserStore.save();
+        if (NetworkClient.isNetworkEnabled()) {
+            try {
+                NetworkClient.updateUser(currentUser, u.displayName, u.profilePhoto);
+            } catch(Exception ex) {
+                JOptionPane.showMessageDialog(this, "Could not save profile online:\n" + ex.getMessage());
+                return;
+            }
+        } else {
+            UserStore.save();
+        }
         JOptionPane.showMessageDialog(this,"Profile updated!");
     }
 }
@@ -783,7 +869,11 @@ class FeedPanel extends JPanel {
 	stopLiveBtn.setForeground(theme.Accent1);
 	
         profileBtn.addActionListener(e -> window.show("profile"));
-        logoutBtn.addActionListener(e -> window.show("login"));
+        logoutBtn.addActionListener(e -> {
+            if(NetworkClient.isNetworkEnabled()) NetworkClient.logoutUser();
+            window.setCurrentUser(null);
+            window.show("login");
+        });
         messagesBtn.addActionListener(e -> showMessagesPanel());
         followersBtn.addActionListener(e -> showFollowersPanel());
         goLiveBtn.addActionListener(e -> {
@@ -919,9 +1009,13 @@ class FeedPanel extends JPanel {
             String text = postInput.getText().trim();
             File mediaFile = selectedMedia[0]!=null ? new File(selectedMedia[0]) : null;
             if(!text.isEmpty() || mediaFile!=null){
-                PostStore.addPost(new Post(window.getCurrentUser(), text, mediaFile!=null?mediaFile.getAbsolutePath():null));
-                postInput.setText(""); selectedMedia[0]=null;
-                refreshFeed();
+                try {
+                    PostStore.addPost(new Post(window.getCurrentUser(), text, mediaFile!=null?mediaFile.getAbsolutePath():null));
+                    postInput.setText(""); selectedMedia[0]=null;
+                    refreshFeed();
+                } catch(Exception ex) {
+                    JOptionPane.showMessageDialog(this, ex.getMessage(), "Post Failed", JOptionPane.ERROR_MESSAGE);
+                }
             }
         });
 
@@ -970,6 +1064,10 @@ class FeedPanel extends JPanel {
             JPanel panel = new JPanel();
             panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
             User u = UserStore.getUser(post.author);
+            if (u == null) {
+                u = new User(post.author, "");
+                u.displayName = post.author;
+            }
             panel.setOpaque(true);
             panel.setBackground(theme.BackG);
             panel.setForeground(theme.Accent2);
@@ -995,7 +1093,7 @@ class FeedPanel extends JPanel {
                 textPanel.setBackground(theme.BackG);
                 textPanel.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
                 
-                JLabel textLabel = new JLabel("<html><span style='font-size: 14px; font-weight: bold;'>" + post.text + "</span></html>");
+                JLabel textLabel = new JLabel("<html><span style='font-size: 14px; font-weight: bold;'>" + escapeHtml(post.text) + "</span></html>");
                 textLabel.setForeground(theme.Accent2);
                 textLabel.setFont(new Font("Arial", Font.BOLD, 14));
                 textPanel.add(textLabel, BorderLayout.CENTER);
@@ -1071,7 +1169,7 @@ class FeedPanel extends JPanel {
                 commentsPanel.setBorder(BorderFactory.createTitledBorder("Comments"));
                 
                 for(Comment c : post.comments) {
-                    JLabel commentLabel = new JLabel("<html><b>" + c.author + ":</b> " + c.text + "</html>");
+                    JLabel commentLabel = new JLabel("<html><b>" + escapeHtml(c.author) + ":</b> " + escapeHtml(c.text) + "</html>");
                     commentLabel.setForeground(theme.Accent2);
                     commentsPanel.add(commentLabel);
                 }
@@ -1099,7 +1197,7 @@ class FeedPanel extends JPanel {
         commentsDisplay.setBackground(theme.BackG);
         
         for(Comment c : post.comments) {
-            JLabel label = new JLabel("<html><b>" + c.author + ":</b> " + c.text + "</html>");
+            JLabel label = new JLabel("<html><b>" + escapeHtml(c.author) + ":</b> " + escapeHtml(c.text) + "</html>");
             label.setForeground(theme.Accent2);
             commentsDisplay.add(label);
             commentsDisplay.add(Box.createVerticalStrut(5));
@@ -1125,9 +1223,13 @@ class FeedPanel extends JPanel {
             String text = commentInput.getText().trim();
             if(!text.isEmpty()) {
                 Comment c = new Comment(window.getCurrentUser(), text);
-                PostStore.addCommentToPost(postIdx, c);
-                refreshFeed();
-                dialog.dispose();
+                try {
+                    PostStore.addCommentToPost(postIdx, c);
+                    refreshFeed();
+                    dialog.dispose();
+                } catch(Exception ex) {
+                    JOptionPane.showMessageDialog(dialog, ex.getMessage(), "Comment Failed", JOptionPane.ERROR_MESSAGE);
+                }
             }
         });
         
@@ -1164,7 +1266,7 @@ class FeedPanel extends JPanel {
         
         for(String contact : contacts) {
             JButton contactBtn = new JButton(contact);
-            int unreadCount = MessageStore.getUnreadCount(contact);
+            int unreadCount = MessageStore.getUnreadCountFrom(currentUser, contact);
             if(unreadCount > 0) {
                 contactBtn.setText(contact + " (" + unreadCount + " unread)");
                 contactBtn.setForeground(theme.Accent2);
@@ -1213,9 +1315,13 @@ class FeedPanel extends JPanel {
             String text = msgInput.getText().trim();
             if(recipient != null && !text.isEmpty()) {
                 Message msg = new Message(currentUser, recipient, text);
-                MessageStore.sendMessage(msg);
-                msgInput.setText("");
-                messageArea.append("You: " + text + "\n");
+                try {
+                    MessageStore.sendMessage(msg);
+                    msgInput.setText("");
+                    messageArea.append("You: " + text + "\n");
+                } catch(Exception ex) {
+                    JOptionPane.showMessageDialog(dialog, ex.getMessage(), "Send Failed", JOptionPane.ERROR_MESSAGE);
+                }
             }
         });
         
@@ -1284,10 +1390,12 @@ class FeedPanel extends JPanel {
             unfollowBtn.setBackground(theme.ForeG);
             unfollowBtn.setForeground(theme.BackG);
             unfollowBtn.addActionListener(e -> {
-                user.following.remove(followedUser);
-                User followedUserObj = UserStore.getUser(followedUser);
-                if(followedUserObj != null) followedUserObj.followers.remove(currentUser);
-                UserStore.save();
+                try {
+                    UserStore.unfollow(currentUser, followedUser);
+                } catch(Exception ex) {
+                    JOptionPane.showMessageDialog(dialog, "Could not unfollow:\n" + ex.getMessage());
+                    return;
+                }
                 showFollowersPanel();
                 dialog.dispose();
             });
@@ -1298,12 +1406,50 @@ class FeedPanel extends JPanel {
         
         dialog.add(new JScrollPane(followersPanel));
         dialog.add(new JScrollPane(followingPanel));
+
+        JPanel followBar = new JPanel(new FlowLayout(FlowLayout.LEFT));
+        followBar.setBackground(theme.BackG);
+        JComboBox<String> people = new JComboBox<>();
+        for(User other : UserStore.getAllUsers()) {
+            if(!other.username.equals(currentUser) && !user.following.contains(other.username)) {
+                people.addItem(other.username);
+            }
+        }
+        JButton followBtn = new JButton("Follow");
+        followBtn.setBackground(theme.ForeG);
+        followBtn.setForeground(theme.BackG);
+        followBtn.addActionListener(ev -> {
+            String target = (String) people.getSelectedItem();
+            if(target == null) return;
+            try {
+                UserStore.follow(currentUser, target);
+                dialog.dispose();
+                showFollowersPanel();
+            } catch(Exception ex) {
+                JOptionPane.showMessageDialog(dialog, "Could not follow:\n" + ex.getMessage());
+            }
+        });
+        JLabel followLabel = new JLabel("Follow:");
+        followLabel.setForeground(theme.Accent2);
+        followBar.add(followLabel);
+        followBar.add(people);
+        followBar.add(followBtn);
+
+        JPanel wrap = new JPanel(new BorderLayout());
+        wrap.add(dialog.getContentPane(), BorderLayout.CENTER);
+        wrap.add(followBar, BorderLayout.SOUTH);
+        dialog.setContentPane(wrap);
         dialog.setVisible(true);
     }
 
     void refreshLiveUsers() {
         liveUsersModel.clear();
         for(String u: LiveStore.getLiveUsers()) liveUsersModel.addElement(u);
+    }
+
+    static String escapeHtml(String value) {
+        if(value == null) return "";
+        return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;");
     }
 }
 
@@ -1372,7 +1518,7 @@ class PostStore {
                 return;
             }
         } catch(Exception e) {
-            System.out.println("Network error: " + e.getMessage() + " - falling back to local mode");
+            throw new RuntimeException("Could not create post online: " + e.getMessage(), e);
         }
         
         if(p.likes == null) p.likes = new ArrayList<>();
@@ -1390,7 +1536,7 @@ class PostStore {
                     JsonObject postJson = el.getAsJsonObject();
                     String author = postJson.get("author").getAsString();
                     String text = postJson.has("text") ? postJson.get("text").getAsString() : "";
-                    String media = postJson.has("media") ? postJson.get("media").getAsString() : null;
+                    String media = postJson.has("media") && !postJson.get("media").isJsonNull() ? postJson.get("media").getAsString() : null;
                     Post post = new Post(author, text, media);
                     
                     if(postJson.has("likes")) {
@@ -1422,7 +1568,7 @@ class PostStore {
                 return;
             }
         } catch(Exception e) {
-            System.out.println("Network error: " + e.getMessage() + " - falling back to local mode");
+            throw new RuntimeException("Could not add comment online: " + e.getMessage(), e);
         }
         
         if(postIndex >= 0 && postIndex < POSTS.size()) {
@@ -1440,7 +1586,7 @@ class PostStore {
                 return;
             }
         } catch(Exception e) {
-            System.out.println("Network error: " + e.getMessage() + " - falling back to local mode");
+            throw new RuntimeException("Could not like post online: " + e.getMessage(), e);
         }
         
         if(postIndex >= 0 && postIndex < POSTS.size()) {
@@ -1460,7 +1606,7 @@ class PostStore {
                 return;
             }
         } catch(Exception e) {
-            System.out.println("Network error: " + e.getMessage() + " - falling back to local mode");
+            throw new RuntimeException("Could not unlike post online: " + e.getMessage(), e);
         }
         
         if(postIndex >= 0 && postIndex < POSTS.size()) {
@@ -1514,7 +1660,7 @@ class MessageStore {
                 return;
             }
         } catch(Exception e) {
-            System.out.println("Network error: " + e.getMessage() + " - falling back to local mode");
+            throw new RuntimeException("Could not send message online: " + e.getMessage(), e);
         }
         
         MESSAGES.add(0, m);
@@ -1555,6 +1701,21 @@ class MessageStore {
         return convo;
     }
     
+    public static int getUnreadCountFrom(String recipient, String sender) {
+        try {
+            if (NetworkClient.isNetworkEnabled()) {
+                return NetworkClient.getUnreadCountFrom(recipient, sender);
+            }
+        } catch(Exception e) {
+            System.out.println("Network error: " + e.getMessage());
+        }
+        int count = 0;
+        for(Message m : MESSAGES) {
+            if(m.recipient.equals(recipient) && m.sender.equals(sender) && !m.read) count++;
+        }
+        return count;
+    }
+
     public static int getUnreadCount(String recipient) {
         try {
             if (NetworkClient.isNetworkEnabled()) {
@@ -1572,6 +1733,14 @@ class MessageStore {
     }
     
     public static void markAsRead(String sender, String recipient) {
+        try {
+            if (NetworkClient.isNetworkEnabled()) {
+                NetworkClient.markAsRead(sender);
+                return;
+            }
+        } catch(Exception e) {
+            System.out.println("Network error: " + e.getMessage());
+        }
         for(Message m : MESSAGES) {
             if(m.sender.equals(sender) && m.recipient.equals(recipient) && !m.read) {
                 m.read = true;

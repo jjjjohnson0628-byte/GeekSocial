@@ -1,57 +1,46 @@
-import com.google.gson.*;
-import com.google.gson.reflect.TypeToken;
-import com.sun.net.httpserver.HttpServer;
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
+import com.sun.net.httpserver.HttpServer;
 
-import java.io.*;
+import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Paths;
 import java.security.MessageDigest;
-import java.util.*;
+import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Executors;
-import java.lang.reflect.Type;
 
-// ============================================================
-// PLATFORM UTILITIES
-// ============================================================
-class PlatformUtilsServer {
-    public static String getPath(String... parts) {
-        return String.join(File.separator, parts);
-    }
-    
-    public static void ensureDirectory(String dirPath) {
-        File dir = new File(dirPath);
-        if(!dir.exists()) {
-            dir.mkdirs();
-        }
-    }
-}
-
-// ============================================================
-// SERVER ENTRY POINT
-// ============================================================
 public class SocialAppServer {
-    // Port defaults to 8080, but can be set via PORT environment variable
     private static final int PORT = Integer.parseInt(System.getenv().getOrDefault("PORT", "8080"));
-    private static final Gson gson = new GsonBuilder().setPrettyPrinting().create();
+    private static final Gson gson = new GsonBuilder().create();
+    private static final SecureRandom RANDOM = new SecureRandom();
+    private static final long SESSION_TTL_MS = 30L * 24 * 60 * 60 * 1000;
+    private static final int MAX_BODY_BYTES = 64 * 1024;
+
+    static DataStore store;
     private static HttpServer server;
 
     public static void main(String[] args) throws IOException {
-        // Initialize data directory
-        PlatformUtilsServer.ensureDirectory("data");
-        
-        // Listen on 0.0.0.0 (all interfaces) for cloud deployment
+        store = DataStores.openFromEnvironment();
         String host = System.getenv().getOrDefault("HOST", "0.0.0.0");
         server = HttpServer.create(new InetSocketAddress(host, PORT), 0);
         server.setExecutor(Executors.newFixedThreadPool(10));
 
-        // Register API endpoints
+        server.createContext("/api/health", new HealthHandler());
+        server.createContext("/api/admin/reset-password", new AdminResetPasswordHandler());
         server.createContext("/api/users/register", new RegisterHandler());
         server.createContext("/api/users/login", new LoginHandler());
+        server.createContext("/api/users/logout", new LogoutHandler());
         server.createContext("/api/users/get", new GetUserHandler());
         server.createContext("/api/users/list", new ListUsersHandler());
         server.createContext("/api/users/update", new UpdateUserHandler());
@@ -68,77 +57,280 @@ public class SocialAppServer {
         server.createContext("/api/messages/get", new GetConversationHandler());
         server.createContext("/api/messages/contacts", new GetContactsHandler());
         server.createContext("/api/messages/unread", new GetUnreadCountHandler());
+        server.createContext("/api/messages/read", new MarkReadHandler());
 
         server.createContext("/api/media/upload", new UploadMediaHandler());
         server.createContext("/api/media/download", new DownloadMediaHandler());
 
         server.start();
-        System.out.println("╔════════════════════════════════════════╗");
-        System.out.println("║   SocialApp Server Started Successfully ║");
-        System.out.println("║   Host: " + host);
-        System.out.println("║   Port: " + PORT);
-        System.out.println("║   API:  http://" + host + ":" + PORT + "/api");
-        System.out.println("╚════════════════════════════════════════╝");
-        System.out.println("Waiting for client connections...");
+        System.out.println("GeekSocial server started");
+        System.out.println("Host: " + host);
+        System.out.println("Port: " + PORT);
+        System.out.println("Storage: " + store.storageName());
+        System.out.println("API: http://" + host + ":" + PORT + "/api");
     }
 
-    // ============================================================
-    // UTILITY METHODS
-    // ============================================================
-    public static void sendJsonResponse(HttpExchange exchange, int statusCode, Map<String, Object> data) throws IOException {
+    public static void stop() {
+        if (server != null) {
+            server.stop(0);
+            server = null;
+        }
+    }
+
+    static void sendJsonResponse(HttpExchange exchange, int statusCode, Map<String, Object> data) throws IOException {
         String response = gson.toJson(data);
-        exchange.getResponseHeaders().set("Content-Type", "application/json");
+        byte[] bytes = response.getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
         exchange.getResponseHeaders().set("Access-Control-Allow-Origin", "*");
-        exchange.sendResponseHeaders(statusCode, response.getBytes().length);
-        exchange.getResponseBody().write(response.getBytes());
+        exchange.getResponseHeaders().set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Admin-Key");
+        exchange.getResponseHeaders().set("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+        exchange.sendResponseHeaders(statusCode, bytes.length);
+        exchange.getResponseBody().write(bytes);
         exchange.close();
+    }
+
+    static void sendError(HttpExchange exchange, int status, String message) throws IOException {
+        Map<String, Object> error = new LinkedHashMap<>();
+        error.put("success", false);
+        error.put("message", message);
+        sendJsonResponse(exchange, status, error);
+    }
+
+    static boolean handleOptionsOrReject(HttpExchange exchange, String expectedMethod) throws IOException {
+        String method = exchange.getRequestMethod();
+        if ("OPTIONS".equalsIgnoreCase(method)) {
+            sendJsonResponse(exchange, 200, Map.of("success", true));
+            return true;
+        }
+        if (!expectedMethod.equalsIgnoreCase(method)) {
+            sendError(exchange, 405, "Method not allowed");
+            return true;
+        }
+        return false;
     }
 
     static Map<String, String> getQueryParams(String query) {
         Map<String, String> params = new HashMap<>();
-        if(query == null) return params;
-        for(String param : query.split("&")) {
+        if (query == null || query.isEmpty()) return params;
+        for (String param : query.split("&")) {
             String[] kv = param.split("=", 2);
-            if(kv.length == 2) {
-                try {
-                    params.put(URLDecoder.decode(kv[0], "UTF-8"), URLDecoder.decode(kv[1], "UTF-8"));
-                } catch(Exception e) {
-                    params.put(kv[0], kv[1]);
-                }
+            if (kv.length == 2) {
+                params.put(urlDecode(kv[0]), urlDecode(kv[1]));
+            } else if (kv.length == 1 && !kv[0].isEmpty()) {
+                params.put(urlDecode(kv[0]), "");
             }
         }
         return params;
     }
 
-    static String getRequestBody(HttpExchange exchange) throws IOException {
-        return new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+    static String urlDecode(String value) {
+        return URLDecoder.decode(value, StandardCharsets.UTF_8);
     }
 
-    // ============================================================
-    // HANDLERS - USER MANAGEMENT
-    // ============================================================
+    static String getRequestBody(HttpExchange exchange) throws IOException {
+        byte[] bytes = exchange.getRequestBody().readNBytes(MAX_BODY_BYTES + 1);
+        if (bytes.length > MAX_BODY_BYTES) {
+            throw new IllegalArgumentException("Request body is too large");
+        }
+        return new String(bytes, StandardCharsets.UTF_8);
+    }
+
+    static JsonObject readJson(HttpExchange exchange) throws IOException {
+        String body = getRequestBody(exchange);
+        if (body == null || body.isBlank()) {
+            throw new IllegalArgumentException("JSON body is required");
+        }
+        try {
+            return JsonParser.parseString(body).getAsJsonObject();
+        } catch (Exception e) {
+            throw new IllegalArgumentException("Invalid JSON");
+        }
+    }
+
+    static String requireString(JsonObject body, String field) {
+        if (!body.has(field) || body.get(field).isJsonNull()) {
+            throw new IllegalArgumentException(field + " is required");
+        }
+        return body.get(field).getAsString();
+    }
+
+    static String optionalString(JsonObject body, String field) {
+        if (!body.has(field) || body.get(field).isJsonNull()) return null;
+        return body.get(field).getAsString();
+    }
+
+    static String requireAuth(HttpExchange exchange) {
+        String header = exchange.getRequestHeaders().getFirst("Authorization");
+        if (header == null || !header.regionMatches(true, 0, "Bearer ", 0, 7)) {
+            throw new AuthException("Authentication required");
+        }
+        String token = header.substring(7).trim();
+        Models.SessionRecord session = store.findSession(token);
+        if (session == null) {
+            throw new AuthException("Invalid or expired session");
+        }
+        return session.username;
+    }
+
+    static String issueToken(String username) {
+        byte[] bytes = new byte[32];
+        RANDOM.nextBytes(bytes);
+        String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+        store.saveSession(token, username, System.currentTimeMillis() + SESSION_TTL_MS);
+        return token;
+    }
+
+    static Map<String, Object> publicUser(Models.UserRecord user) {
+        Map<String, Object> json = new LinkedHashMap<>();
+        json.put("username", user.username);
+        json.put("displayName", user.displayName);
+        json.put("profilePhoto", user.profilePhoto);
+        json.put("followers", user.followers);
+        json.put("following", user.following);
+        return json;
+    }
+
+    static Map<String, Object> publicPost(Models.PostRecord post) {
+        Map<String, Object> json = new LinkedHashMap<>();
+        json.put("id", post.id);
+        json.put("author", post.author);
+        json.put("text", post.text);
+        json.put("media", post.media);
+        json.put("timestamp", post.timestamp);
+        json.put("likes", post.likes);
+        List<Map<String, Object>> comments = new ArrayList<>();
+        for (Models.CommentRecord comment : post.comments) {
+            Map<String, Object> c = new LinkedHashMap<>();
+            c.put("author", comment.author);
+            c.put("text", comment.text);
+            c.put("timestamp", comment.timestamp);
+            comments.add(c);
+        }
+        json.put("comments", comments);
+        return json;
+    }
+
+    static Map<String, Object> publicMessage(Models.MessageRecord message) {
+        Map<String, Object> json = new LinkedHashMap<>();
+        json.put("id", message.id);
+        json.put("sender", message.sender);
+        json.put("recipient", message.recipient);
+        json.put("text", message.text);
+        json.put("timestamp", message.timestamp);
+        json.put("read", message.read);
+        return json;
+    }
+
+    static Models.PostRecord resolvePost(JsonObject body) {
+        if (body.has("postId") && !body.get("postId").isJsonNull()) {
+            Models.PostRecord post = store.getPostById(body.get("postId").getAsInt());
+            if (post == null) throw new IllegalArgumentException("Post not found");
+            return post;
+        }
+        if (body.has("postIndex") && !body.get("postIndex").isJsonNull()) {
+            Models.PostRecord post = store.getPostByIndex(body.get("postIndex").getAsInt());
+            if (post == null) throw new IllegalArgumentException("Post not found");
+            return post;
+        }
+        throw new IllegalArgumentException("postId or postIndex is required");
+    }
+
+    static void handleFailure(HttpExchange exchange, Exception e) throws IOException {
+        if (e instanceof AuthException) {
+            sendError(exchange, 401, e.getMessage());
+        } else if (e instanceof IllegalArgumentException) {
+            sendError(exchange, 400, e.getMessage());
+        } else {
+            e.printStackTrace();
+            sendError(exchange, 500, "Server error");
+        }
+    }
+
+    static class AuthException extends RuntimeException {
+        AuthException(String message) { super(message); }
+    }
+
+    static boolean adminKeyMatches(String provided) {
+        String expected = System.getenv("ADMIN_API_KEY");
+        if (expected == null || expected.isBlank() || provided == null || provided.isBlank()) {
+            return false;
+        }
+        try {
+            byte[] left = MessageDigest.getInstance("SHA-256").digest(expected.getBytes(StandardCharsets.UTF_8));
+            byte[] right = MessageDigest.getInstance("SHA-256").digest(provided.getBytes(StandardCharsets.UTF_8));
+            return MessageDigest.isEqual(left, right);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    static class AdminResetPasswordHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if (handleOptionsOrReject(exchange, "POST")) return;
+            try {
+                String provided = exchange.getRequestHeaders().getFirst("X-Admin-Key");
+                if (!adminKeyMatches(provided)) {
+                    sendError(exchange, 401, "Admin authentication required");
+                    return;
+                }
+                JsonObject body = readJson(exchange);
+                String username = Validation.requireUsername(requireString(body, "username"));
+                String newPassword = Validation.requirePassword(requireString(body, "newPassword"));
+                String hash = PasswordHasher.hash(newPassword);
+                boolean created = false;
+                if (store.findUser(username) == null) {
+                    if (!store.register(username, hash)) {
+                        throw new IllegalArgumentException("Unable to create account");
+                    }
+                    created = true;
+                } else {
+                    store.updatePasswordHash(username, hash);
+                    store.deleteSessionsForUser(username);
+                }
+                Map<String, Object> response = new LinkedHashMap<>();
+                response.put("success", true);
+                response.put("username", username);
+                response.put("created", created);
+                response.put("message", created ? "Account created with new password" : "Password reset");
+                sendJsonResponse(exchange, 200, response);
+            } catch (Exception e) {
+                handleFailure(exchange, e);
+            }
+        }
+    }
+
+    static class HealthHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if (handleOptionsOrReject(exchange, "GET")) return;
+            Map<String, Object> response = new LinkedHashMap<>();
+            response.put("success", true);
+            response.put("status", "ok");
+            response.put("storage", store.storageName().startsWith("postgresql") ? "postgresql" : "local-files");
+            sendJsonResponse(exchange, 200, response);
+        }
+    }
+
     static class RegisterHandler implements HttpHandler {
         @Override
         public void handle(HttpExchange exchange) throws IOException {
-            if(exchange.getRequestMethod().equals("POST")) {
-                try {
-                    JsonObject body = JsonParser.parseString(getRequestBody(exchange)).getAsJsonObject();
-                    String username = body.get("username").getAsString();
-                    String password = body.get("password").getAsString();
-
-                    boolean success = ServerUserStore.register(username, password);
-                    Map<String, Object> response = new HashMap<>();
-                    response.put("success", success);
-                    response.put("message", success ? "User registered" : "Username already taken");
-                    
-                    sendJsonResponse(exchange, success ? 200 : 400, response);
-                } catch(Exception e) {
-                    e.printStackTrace();
-                    Map<String, Object> error = new HashMap<>();
-                    error.put("success", false);
-                    error.put("message", "Error: " + e.getMessage());
-                    sendJsonResponse(exchange, 500, error);
+            if (handleOptionsOrReject(exchange, "POST")) return;
+            try {
+                JsonObject body = readJson(exchange);
+                String username = Validation.requireUsername(requireString(body, "username"));
+                String password = Validation.requirePassword(requireString(body, "password"));
+                boolean created = store.register(username, PasswordHasher.hash(password));
+                if (!created) {
+                    sendError(exchange, 400, "Username already taken");
+                    return;
                 }
+                Map<String, Object> response = new LinkedHashMap<>();
+                response.put("success", true);
+                response.put("message", "User registered");
+                sendJsonResponse(exchange, 200, response);
+            } catch (Exception e) {
+                handleFailure(exchange, e);
             }
         }
     }
@@ -146,27 +338,43 @@ public class SocialAppServer {
     static class LoginHandler implements HttpHandler {
         @Override
         public void handle(HttpExchange exchange) throws IOException {
-            if(exchange.getRequestMethod().equals("POST")) {
-                try {
-                    JsonObject body = JsonParser.parseString(getRequestBody(exchange)).getAsJsonObject();
-                    String username = body.get("username").getAsString();
-                    String password = body.get("password").getAsString();
-
-                    boolean success = ServerUserStore.validate(username, password);
-                    Map<String, Object> response = new HashMap<>();
-                    response.put("success", success);
-                    if(success) {
-                        response.put("user", ServerUserStore.getUserAsJson(username));
-                    }
-                    
-                    sendJsonResponse(exchange, success ? 200 : 401, response);
-                } catch(Exception e) {
-                    e.printStackTrace();
-                    Map<String, Object> error = new HashMap<>();
-                    error.put("success", false);
-                    error.put("message", "Error: " + e.getMessage());
-                    sendJsonResponse(exchange, 500, error);
+            if (handleOptionsOrReject(exchange, "POST")) return;
+            try {
+                JsonObject body = readJson(exchange);
+                String username = requireString(body, "username").trim();
+                String password = requireString(body, "password");
+                Models.UserRecord user = store.findUser(username);
+                if (user == null || !PasswordHasher.verify(password, user.passwordHash)) {
+                    sendError(exchange, 401, "Invalid username or password");
+                    return;
                 }
+                if (PasswordHasher.needsRehash(user.passwordHash)) {
+                    store.updatePasswordHash(username, PasswordHasher.hash(password));
+                    user = store.findUser(username);
+                }
+                Map<String, Object> response = new LinkedHashMap<>();
+                response.put("success", true);
+                response.put("token", issueToken(username));
+                response.put("user", publicUser(user));
+                sendJsonResponse(exchange, 200, response);
+            } catch (Exception e) {
+                handleFailure(exchange, e);
+            }
+        }
+    }
+
+    static class LogoutHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if (handleOptionsOrReject(exchange, "POST")) return;
+            try {
+                String header = exchange.getRequestHeaders().getFirst("Authorization");
+                if (header != null && header.regionMatches(true, 0, "Bearer ", 0, 7)) {
+                    store.deleteSession(header.substring(7).trim());
+                }
+                sendJsonResponse(exchange, 200, Map.of("success", true));
+            } catch (Exception e) {
+                handleFailure(exchange, e);
             }
         }
     }
@@ -174,27 +382,24 @@ public class SocialAppServer {
     static class GetUserHandler implements HttpHandler {
         @Override
         public void handle(HttpExchange exchange) throws IOException {
+            if (handleOptionsOrReject(exchange, "GET")) return;
             try {
                 Map<String, String> params = getQueryParams(exchange.getRequestURI().getQuery());
                 String username = params.get("username");
-
-                Map<String, Object> response = new HashMap<>();
-                JsonObject user = ServerUserStore.getUserAsJson(username);
-                if(user != null) {
-                    response.put("success", true);
-                    response.put("user", user);
-                    sendJsonResponse(exchange, 200, response);
-                } else {
-                    response.put("success", false);
-                    response.put("message", "User not found");
-                    sendJsonResponse(exchange, 404, response);
+                if (username == null || username.isBlank()) {
+                    throw new IllegalArgumentException("username is required");
                 }
-            } catch(Exception e) {
-                e.printStackTrace();
-                Map<String, Object> error = new HashMap<>();
-                error.put("success", false);
-                error.put("message", "Error: " + e.getMessage());
-                sendJsonResponse(exchange, 500, error);
+                Models.UserRecord user = store.findUser(username);
+                if (user == null) {
+                    sendError(exchange, 404, "User not found");
+                    return;
+                }
+                Map<String, Object> response = new LinkedHashMap<>();
+                response.put("success", true);
+                response.put("user", publicUser(user));
+                sendJsonResponse(exchange, 200, response);
+            } catch (Exception e) {
+                handleFailure(exchange, e);
             }
         }
     }
@@ -202,17 +407,18 @@ public class SocialAppServer {
     static class ListUsersHandler implements HttpHandler {
         @Override
         public void handle(HttpExchange exchange) throws IOException {
+            if (handleOptionsOrReject(exchange, "GET")) return;
             try {
-                Map<String, Object> response = new HashMap<>();
+                List<Map<String, Object>> users = new ArrayList<>();
+                for (Models.UserRecord user : store.listUsers()) {
+                    users.add(publicUser(user));
+                }
+                Map<String, Object> response = new LinkedHashMap<>();
                 response.put("success", true);
-                response.put("users", ServerUserStore.getAllUsersAsJson());
+                response.put("users", users);
                 sendJsonResponse(exchange, 200, response);
-            } catch(Exception e) {
-                e.printStackTrace();
-                Map<String, Object> error = new HashMap<>();
-                error.put("success", false);
-                error.put("message", "Error: " + e.getMessage());
-                sendJsonResponse(exchange, 500, error);
+            } catch (Exception e) {
+                handleFailure(exchange, e);
             }
         }
     }
@@ -220,25 +426,20 @@ public class SocialAppServer {
     static class UpdateUserHandler implements HttpHandler {
         @Override
         public void handle(HttpExchange exchange) throws IOException {
-            if(exchange.getRequestMethod().equals("POST")) {
-                try {
-                    JsonObject body = JsonParser.parseString(getRequestBody(exchange)).getAsJsonObject();
-                    String username = body.get("username").getAsString();
-                    String displayName = body.has("displayName") ? body.get("displayName").getAsString() : null;
-                    String profilePhoto = body.has("profilePhoto") ? body.get("profilePhoto").getAsString() : null;
-
-                    ServerUserStore.updateUser(username, displayName, profilePhoto);
-                    Map<String, Object> response = new HashMap<>();
-                    response.put("success", true);
-                    response.put("message", "User updated");
-                    sendJsonResponse(exchange, 200, response);
-                } catch(Exception e) {
-                    e.printStackTrace();
-                    Map<String, Object> error = new HashMap<>();
-                    error.put("success", false);
-                    error.put("message", "Error: " + e.getMessage());
-                    sendJsonResponse(exchange, 500, error);
+            if (handleOptionsOrReject(exchange, "POST")) return;
+            try {
+                String username = requireAuth(exchange);
+                JsonObject body = readJson(exchange);
+                String requested = optionalString(body, "username");
+                if (requested != null && !requested.equals(username)) {
+                    throw new AuthException("You can only update your own profile");
                 }
+                String displayName = Validation.optionalDisplayName(optionalString(body, "displayName"));
+                String profilePhoto = Validation.optionalMedia(optionalString(body, "profilePhoto"));
+                store.updateUser(username, displayName, profilePhoto);
+                sendJsonResponse(exchange, 200, Map.of("success", true, "message", "User updated"));
+            } catch (Exception e) {
+                handleFailure(exchange, e);
             }
         }
     }
@@ -246,24 +447,15 @@ public class SocialAppServer {
     static class FollowHandler implements HttpHandler {
         @Override
         public void handle(HttpExchange exchange) throws IOException {
-            if(exchange.getRequestMethod().equals("POST")) {
-                try {
-                    JsonObject body = JsonParser.parseString(getRequestBody(exchange)).getAsJsonObject();
-                    String follower = body.get("follower").getAsString();
-                    String followee = body.get("followee").getAsString();
-
-                    ServerUserStore.addFollower(follower, followee);
-                    Map<String, Object> response = new HashMap<>();
-                    response.put("success", true);
-                    response.put("message", "Now following");
-                    sendJsonResponse(exchange, 200, response);
-                } catch(Exception e) {
-                    e.printStackTrace();
-                    Map<String, Object> error = new HashMap<>();
-                    error.put("success", false);
-                    error.put("message", "Error: " + e.getMessage());
-                    sendJsonResponse(exchange, 500, error);
-                }
+            if (handleOptionsOrReject(exchange, "POST")) return;
+            try {
+                String follower = requireAuth(exchange);
+                JsonObject body = readJson(exchange);
+                String followee = Validation.requireUsername(requireString(body, "followee"));
+                store.follow(follower, followee);
+                sendJsonResponse(exchange, 200, Map.of("success", true, "message", "Now following"));
+            } catch (Exception e) {
+                handleFailure(exchange, e);
             }
         }
     }
@@ -271,53 +463,36 @@ public class SocialAppServer {
     static class UnfollowHandler implements HttpHandler {
         @Override
         public void handle(HttpExchange exchange) throws IOException {
-            if(exchange.getRequestMethod().equals("POST")) {
-                try {
-                    JsonObject body = JsonParser.parseString(getRequestBody(exchange)).getAsJsonObject();
-                    String follower = body.get("follower").getAsString();
-                    String followee = body.get("followee").getAsString();
-
-                    ServerUserStore.removeFollower(follower, followee);
-                    Map<String, Object> response = new HashMap<>();
-                    response.put("success", true);
-                    response.put("message", "Unfollowed");
-                    sendJsonResponse(exchange, 200, response);
-                } catch(Exception e) {
-                    e.printStackTrace();
-                    Map<String, Object> error = new HashMap<>();
-                    error.put("success", false);
-                    error.put("message", "Error: " + e.getMessage());
-                    sendJsonResponse(exchange, 500, error);
-                }
+            if (handleOptionsOrReject(exchange, "POST")) return;
+            try {
+                String follower = requireAuth(exchange);
+                JsonObject body = readJson(exchange);
+                String followee = Validation.requireUsername(requireString(body, "followee"));
+                store.unfollow(follower, followee);
+                sendJsonResponse(exchange, 200, Map.of("success", true, "message", "Unfollowed"));
+            } catch (Exception e) {
+                handleFailure(exchange, e);
             }
         }
     }
 
-    // ============================================================
-    // HANDLERS - POST MANAGEMENT
-    // ============================================================
     static class CreatePostHandler implements HttpHandler {
         @Override
         public void handle(HttpExchange exchange) throws IOException {
-            if(exchange.getRequestMethod().equals("POST")) {
-                try {
-                    JsonObject body = JsonParser.parseString(getRequestBody(exchange)).getAsJsonObject();
-                    String author = body.get("author").getAsString();
-                    String text = body.has("text") ? body.get("text").getAsString() : "";
-                    String media = body.has("media") ? body.get("media").getAsString() : null;
-
-                    ServerPostStore.addPost(author, text, media);
-                    Map<String, Object> response = new HashMap<>();
-                    response.put("success", true);
-                    response.put("message", "Post created");
-                    sendJsonResponse(exchange, 200, response);
-                } catch(Exception e) {
-                    e.printStackTrace();
-                    Map<String, Object> error = new HashMap<>();
-                    error.put("success", false);
-                    error.put("message", "Error: " + e.getMessage());
-                    sendJsonResponse(exchange, 500, error);
-                }
+            if (handleOptionsOrReject(exchange, "POST")) return;
+            try {
+                String author = requireAuth(exchange);
+                JsonObject body = readJson(exchange);
+                String media = Validation.optionalMedia(optionalString(body, "media"));
+                String text = Validation.requirePostContent(optionalString(body, "text"), media);
+                Models.PostRecord post = store.addPost(author, text, media);
+                Map<String, Object> response = new LinkedHashMap<>();
+                response.put("success", true);
+                response.put("message", "Post created");
+                response.put("post", publicPost(post));
+                sendJsonResponse(exchange, 200, response);
+            } catch (Exception e) {
+                handleFailure(exchange, e);
             }
         }
     }
@@ -325,17 +500,18 @@ public class SocialAppServer {
     static class ListPostsHandler implements HttpHandler {
         @Override
         public void handle(HttpExchange exchange) throws IOException {
+            if (handleOptionsOrReject(exchange, "GET")) return;
             try {
-                Map<String, Object> response = new HashMap<>();
+                List<Map<String, Object>> posts = new ArrayList<>();
+                for (Models.PostRecord post : store.listPosts()) {
+                    posts.add(publicPost(post));
+                }
+                Map<String, Object> response = new LinkedHashMap<>();
                 response.put("success", true);
-                response.put("posts", ServerPostStore.getPostsAsJson());
+                response.put("posts", posts);
                 sendJsonResponse(exchange, 200, response);
-            } catch(Exception e) {
-                e.printStackTrace();
-                Map<String, Object> error = new HashMap<>();
-                error.put("success", false);
-                error.put("message", "Error: " + e.getMessage());
-                sendJsonResponse(exchange, 500, error);
+            } catch (Exception e) {
+                handleFailure(exchange, e);
             }
         }
     }
@@ -343,24 +519,14 @@ public class SocialAppServer {
     static class LikePostHandler implements HttpHandler {
         @Override
         public void handle(HttpExchange exchange) throws IOException {
-            if(exchange.getRequestMethod().equals("POST")) {
-                try {
-                    JsonObject body = JsonParser.parseString(getRequestBody(exchange)).getAsJsonObject();
-                    int postIndex = body.get("postIndex").getAsInt();
-                    String username = body.get("username").getAsString();
-
-                    ServerPostStore.likePost(postIndex, username);
-                    Map<String, Object> response = new HashMap<>();
-                    response.put("success", true);
-                    response.put("message", "Post liked");
-                    sendJsonResponse(exchange, 200, response);
-                } catch(Exception e) {
-                    e.printStackTrace();
-                    Map<String, Object> error = new HashMap<>();
-                    error.put("success", false);
-                    error.put("message", "Error: " + e.getMessage());
-                    sendJsonResponse(exchange, 500, error);
-                }
+            if (handleOptionsOrReject(exchange, "POST")) return;
+            try {
+                String username = requireAuth(exchange);
+                Models.PostRecord post = resolvePost(readJson(exchange));
+                store.likePost(post.id, username);
+                sendJsonResponse(exchange, 200, Map.of("success", true, "message", "Post liked"));
+            } catch (Exception e) {
+                handleFailure(exchange, e);
             }
         }
     }
@@ -368,24 +534,14 @@ public class SocialAppServer {
     static class UnlikePostHandler implements HttpHandler {
         @Override
         public void handle(HttpExchange exchange) throws IOException {
-            if(exchange.getRequestMethod().equals("POST")) {
-                try {
-                    JsonObject body = JsonParser.parseString(getRequestBody(exchange)).getAsJsonObject();
-                    int postIndex = body.get("postIndex").getAsInt();
-                    String username = body.get("username").getAsString();
-
-                    ServerPostStore.unlikePost(postIndex, username);
-                    Map<String, Object> response = new HashMap<>();
-                    response.put("success", true);
-                    response.put("message", "Post unliked");
-                    sendJsonResponse(exchange, 200, response);
-                } catch(Exception e) {
-                    e.printStackTrace();
-                    Map<String, Object> error = new HashMap<>();
-                    error.put("success", false);
-                    error.put("message", "Error: " + e.getMessage());
-                    sendJsonResponse(exchange, 500, error);
-                }
+            if (handleOptionsOrReject(exchange, "POST")) return;
+            try {
+                String username = requireAuth(exchange);
+                Models.PostRecord post = resolvePost(readJson(exchange));
+                store.unlikePost(post.id, username);
+                sendJsonResponse(exchange, 200, Map.of("success", true, "message", "Post unliked"));
+            } catch (Exception e) {
+                handleFailure(exchange, e);
             }
         }
     }
@@ -393,54 +549,39 @@ public class SocialAppServer {
     static class CommentPostHandler implements HttpHandler {
         @Override
         public void handle(HttpExchange exchange) throws IOException {
-            if(exchange.getRequestMethod().equals("POST")) {
-                try {
-                    JsonObject body = JsonParser.parseString(getRequestBody(exchange)).getAsJsonObject();
-                    int postIndex = body.get("postIndex").getAsInt();
-                    String author = body.get("author").getAsString();
-                    String text = body.get("text").getAsString();
-
-                    ServerPostStore.addCommentToPost(postIndex, author, text);
-                    Map<String, Object> response = new HashMap<>();
-                    response.put("success", true);
-                    response.put("message", "Comment added");
-                    sendJsonResponse(exchange, 200, response);
-                } catch(Exception e) {
-                    e.printStackTrace();
-                    Map<String, Object> error = new HashMap<>();
-                    error.put("success", false);
-                    error.put("message", "Error: " + e.getMessage());
-                    sendJsonResponse(exchange, 500, error);
-                }
+            if (handleOptionsOrReject(exchange, "POST")) return;
+            try {
+                String author = requireAuth(exchange);
+                JsonObject body = readJson(exchange);
+                Models.PostRecord post = resolvePost(body);
+                String text = Validation.requireComment(requireString(body, "text"));
+                store.addComment(post.id, author, text);
+                sendJsonResponse(exchange, 200, Map.of("success", true, "message", "Comment added"));
+            } catch (Exception e) {
+                handleFailure(exchange, e);
             }
         }
     }
 
-    // ============================================================
-    // HANDLERS - MESSAGING
-    // ============================================================
     static class SendMessageHandler implements HttpHandler {
         @Override
         public void handle(HttpExchange exchange) throws IOException {
-            if(exchange.getRequestMethod().equals("POST")) {
-                try {
-                    JsonObject body = JsonParser.parseString(getRequestBody(exchange)).getAsJsonObject();
-                    String sender = body.get("sender").getAsString();
-                    String recipient = body.get("recipient").getAsString();
-                    String text = body.get("text").getAsString();
-
-                    ServerMessageStore.sendMessage(sender, recipient, text);
-                    Map<String, Object> response = new HashMap<>();
-                    response.put("success", true);
-                    response.put("message", "Message sent");
-                    sendJsonResponse(exchange, 200, response);
-                } catch(Exception e) {
-                    e.printStackTrace();
-                    Map<String, Object> error = new HashMap<>();
-                    error.put("success", false);
-                    error.put("message", "Error: " + e.getMessage());
-                    sendJsonResponse(exchange, 500, error);
+            if (handleOptionsOrReject(exchange, "POST")) return;
+            try {
+                String sender = requireAuth(exchange);
+                JsonObject body = readJson(exchange);
+                String recipient = Validation.requireUsername(requireString(body, "recipient"));
+                if (sender.equals(recipient)) {
+                    throw new IllegalArgumentException("You cannot message yourself");
                 }
+                if (store.findUser(recipient) == null) {
+                    throw new IllegalArgumentException("Recipient not found");
+                }
+                String text = Validation.requireMessage(requireString(body, "text"));
+                store.sendMessage(sender, recipient, text);
+                sendJsonResponse(exchange, 200, Map.of("success", true, "message", "Message sent"));
+            } catch (Exception e) {
+                handleFailure(exchange, e);
             }
         }
     }
@@ -448,21 +589,32 @@ public class SocialAppServer {
     static class GetConversationHandler implements HttpHandler {
         @Override
         public void handle(HttpExchange exchange) throws IOException {
+            if (handleOptionsOrReject(exchange, "GET")) return;
             try {
+                String username = requireAuth(exchange);
                 Map<String, String> params = getQueryParams(exchange.getRequestURI().getQuery());
                 String user1 = params.get("user1");
                 String user2 = params.get("user2");
-
-                Map<String, Object> response = new HashMap<>();
+                String other = params.get("with");
+                if ((other == null || other.isBlank()) && user1 != null && user2 != null) {
+                    if (!username.equals(user1) && !username.equals(user2)) {
+                        throw new AuthException("You can only read your own conversations");
+                    }
+                    other = username.equals(user1) ? user2 : user1;
+                }
+                if (other == null || other.isBlank()) {
+                    throw new IllegalArgumentException("Conversation partner is required");
+                }
+                List<Map<String, Object>> messages = new ArrayList<>();
+                for (Models.MessageRecord message : store.getConversation(username, other)) {
+                    messages.add(publicMessage(message));
+                }
+                Map<String, Object> response = new LinkedHashMap<>();
                 response.put("success", true);
-                response.put("messages", ServerMessageStore.getConversationAsJson(user1, user2));
+                response.put("messages", messages);
                 sendJsonResponse(exchange, 200, response);
-            } catch(Exception e) {
-                e.printStackTrace();
-                Map<String, Object> error = new HashMap<>();
-                error.put("success", false);
-                error.put("message", "Error: " + e.getMessage());
-                sendJsonResponse(exchange, 500, error);
+            } catch (Exception e) {
+                handleFailure(exchange, e);
             }
         }
     }
@@ -470,20 +622,15 @@ public class SocialAppServer {
     static class GetContactsHandler implements HttpHandler {
         @Override
         public void handle(HttpExchange exchange) throws IOException {
+            if (handleOptionsOrReject(exchange, "GET")) return;
             try {
-                Map<String, String> params = getQueryParams(exchange.getRequestURI().getQuery());
-                String username = params.get("username");
-
-                Map<String, Object> response = new HashMap<>();
+                String username = requireAuth(exchange);
+                Map<String, Object> response = new LinkedHashMap<>();
                 response.put("success", true);
-                response.put("contacts", ServerMessageStore.getContacts(username));
+                response.put("contacts", store.getContacts(username));
                 sendJsonResponse(exchange, 200, response);
-            } catch(Exception e) {
-                e.printStackTrace();
-                Map<String, Object> error = new HashMap<>();
-                error.put("success", false);
-                error.put("message", "Error: " + e.getMessage());
-                sendJsonResponse(exchange, 500, error);
+            } catch (Exception e) {
+                handleFailure(exchange, e);
             }
         }
     }
@@ -491,380 +638,53 @@ public class SocialAppServer {
     static class GetUnreadCountHandler implements HttpHandler {
         @Override
         public void handle(HttpExchange exchange) throws IOException {
+            if (handleOptionsOrReject(exchange, "GET")) return;
             try {
+                String username = requireAuth(exchange);
                 Map<String, String> params = getQueryParams(exchange.getRequestURI().getQuery());
-                String recipient = params.get("username");
-
-                Map<String, Object> response = new HashMap<>();
+                String from = params.get("from");
+                int count = (from == null || from.isBlank())
+                    ? store.getUnreadCount(username)
+                    : store.getUnreadCountFrom(username, from);
+                Map<String, Object> response = new LinkedHashMap<>();
                 response.put("success", true);
-                response.put("unreadCount", ServerMessageStore.getUnreadCount(recipient));
+                response.put("unreadCount", count);
                 sendJsonResponse(exchange, 200, response);
-            } catch(Exception e) {
-                e.printStackTrace();
-                Map<String, Object> error = new HashMap<>();
-                error.put("success", false);
-                error.put("message", "Error: " + e.getMessage());
-                sendJsonResponse(exchange, 500, error);
+            } catch (Exception e) {
+                handleFailure(exchange, e);
             }
         }
     }
 
-    // ============================================================
-    // HANDLERS - MEDIA
-    // ============================================================
+    static class MarkReadHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if (handleOptionsOrReject(exchange, "POST")) return;
+            try {
+                String username = requireAuth(exchange);
+                JsonObject body = readJson(exchange);
+                String sender = Validation.requireUsername(requireString(body, "sender"));
+                store.markConversationRead(username, sender);
+                sendJsonResponse(exchange, 200, Map.of("success", true));
+            } catch (Exception e) {
+                handleFailure(exchange, e);
+            }
+        }
+    }
+
     static class UploadMediaHandler implements HttpHandler {
         @Override
         public void handle(HttpExchange exchange) throws IOException {
-            // Placeholder for media upload - would handle multipart form data
-            Map<String, Object> response = new HashMap<>();
-            response.put("success", true);
-            response.put("message", "Media upload placeholder");
-            sendJsonResponse(exchange, 200, response);
+            if (handleOptionsOrReject(exchange, "POST")) return;
+            sendError(exchange, 501, "Media upload is not available in this release");
         }
     }
 
     static class DownloadMediaHandler implements HttpHandler {
         @Override
         public void handle(HttpExchange exchange) throws IOException {
-            // Placeholder for media download
-            Map<String, Object> response = new HashMap<>();
-            response.put("success", true);
-            response.put("message", "Media download placeholder");
-            sendJsonResponse(exchange, 200, response);
-        }
-    }
-}
-
-// ============================================================
-// SERVER-SIDE USER STORE
-// ============================================================
-class ServerUserStore {
-    private static final String FILE = "data/users.json";
-    private static final Gson gson = new GsonBuilder().setPrettyPrinting().create();
-    private static Map<String, ServerUser> users = new HashMap<>();
-    private static final Object lock = new Object();
-
-    static {
-        loadUsers();
-    }
-
-    static class ServerUser {
-        String username;
-        String displayName;
-        String passwordHash;
-        String profilePhoto;
-        List<String> followers = new ArrayList<>();
-        List<String> following = new ArrayList<>();
-
-        ServerUser(String u, String p) {
-            username = u;
-            displayName = u;
-            passwordHash = hashPassword(p);
-        }
-    }
-
-    public static boolean register(String username, String password) {
-        synchronized(lock) {
-            if(users.containsKey(username)) return false;
-            users.put(username, new ServerUser(username, password));
-            save();
-            return true;
-        }
-    }
-
-    public static boolean validate(String username, String password) {
-        synchronized(lock) {
-            ServerUser u = users.get(username);
-            if(u == null) return false;
-            return u.passwordHash.equals(hashPassword(password));
-        }
-    }
-
-    public static void updateUser(String username, String displayName, String profilePhoto) {
-        synchronized(lock) {
-            ServerUser u = users.get(username);
-            if(u != null) {
-                if(displayName != null) u.displayName = displayName;
-                if(profilePhoto != null) u.profilePhoto = profilePhoto;
-                save();
-            }
-        }
-    }
-
-    public static void addFollower(String follower, String followee) {
-        synchronized(lock) {
-            ServerUser f = users.get(follower);
-            ServerUser e = users.get(followee);
-            if(f != null && e != null) {
-                if(!f.following.contains(followee)) {
-                    f.following.add(followee);
-                    e.followers.add(follower);
-                    save();
-                }
-            }
-        }
-    }
-
-    public static void removeFollower(String follower, String followee) {
-        synchronized(lock) {
-            ServerUser f = users.get(follower);
-            ServerUser e = users.get(followee);
-            if(f != null && e != null) {
-                f.following.remove(followee);
-                e.followers.remove(follower);
-                save();
-            }
-        }
-    }
-
-    public static JsonObject getUserAsJson(String username) {
-        synchronized(lock) {
-            ServerUser u = users.get(username);
-            if(u == null) return null;
-            return gson.toJsonTree(u).getAsJsonObject();
-        }
-    }
-
-    public static JsonArray getAllUsersAsJson() {
-        synchronized(lock) {
-            return gson.toJsonTree(users.values()).getAsJsonArray();
-        }
-    }
-
-    private static String hashPassword(String password) {
-        try {
-            MessageDigest md = MessageDigest.getInstance("SHA-256");
-            byte[] hash = md.digest(password.getBytes(StandardCharsets.UTF_8));
-            StringBuilder sb = new StringBuilder();
-            for(byte b : hash) {
-                sb.append(String.format("%02x", b));
-            }
-            return sb.toString();
-        } catch(Exception e) {
-            return password;
-        }
-    }
-
-    private static void save() {
-        try(Writer w = new java.io.FileWriter(FILE)) {
-            gson.toJson(users, w);
-        } catch(Exception e) {
-            e.printStackTrace();
-        }
-    }
-
-    private static void loadUsers() {
-        try {
-            if(new File(FILE).exists()) {
-                Reader r = new java.io.FileReader(FILE);
-                Type t = new TypeToken<Map<String, ServerUser>>(){}.getType();
-                Map<String, ServerUser> loaded = gson.fromJson(r, t);
-                if(loaded != null) users = loaded;
-                r.close();
-            }
-        } catch(Exception e) {
-            e.printStackTrace();
-        }
-    }
-}
-
-// ============================================================
-// SERVER-SIDE POST STORE
-// ============================================================
-class ServerPostStore {
-    private static final String FILE = "data/posts.json";
-    private static final Gson gson = new GsonBuilder().setPrettyPrinting().create();
-    private static List<ServerPost> posts = new ArrayList<>();
-    private static final Object lock = new Object();
-
-    static {
-        loadPosts();
-    }
-
-    static class ServerPost {
-        String author;
-        String text;
-        String media;
-        long timestamp;
-        List<String> likes = new ArrayList<>();
-        List<ServerComment> comments = new ArrayList<>();
-
-        ServerPost(String a, String t, String m) {
-            author = a;
-            text = t;
-            media = m;
-            timestamp = System.currentTimeMillis();
-        }
-    }
-
-    static class ServerComment {
-        String author;
-        String text;
-        long timestamp;
-
-        ServerComment(String a, String t) {
-            author = a;
-            text = t;
-            timestamp = System.currentTimeMillis();
-        }
-    }
-
-    public static void addPost(String author, String text, String media) {
-        synchronized(lock) {
-            posts.add(0, new ServerPost(author, text, media));
-            save();
-        }
-    }
-
-    public static void likePost(int index, String username) {
-        synchronized(lock) {
-            if(index >= 0 && index < posts.size()) {
-                ServerPost p = posts.get(index);
-                if(!p.likes.contains(username)) {
-                    p.likes.add(username);
-                    save();
-                }
-            }
-        }
-    }
-
-    public static void unlikePost(int index, String username) {
-        synchronized(lock) {
-            if(index >= 0 && index < posts.size()) {
-                ServerPost p = posts.get(index);
-                p.likes.remove(username);
-                save();
-            }
-        }
-    }
-
-    public static void addCommentToPost(int index, String author, String text) {
-        synchronized(lock) {
-            if(index >= 0 && index < posts.size()) {
-                ServerPost p = posts.get(index);
-                p.comments.add(new ServerComment(author, text));
-                save();
-            }
-        }
-    }
-
-    public static JsonArray getPostsAsJson() {
-        synchronized(lock) {
-            return gson.toJsonTree(posts).getAsJsonArray();
-        }
-    }
-
-    private static void save() {
-        try(Writer w = new java.io.FileWriter(FILE)) {
-            gson.toJson(posts, w);
-        } catch(Exception e) {
-            e.printStackTrace();
-        }
-    }
-
-    private static void loadPosts() {
-        try {
-            if(new File(FILE).exists()) {
-                Reader r = new java.io.FileReader(FILE);
-                Type t = new TypeToken<List<ServerPost>>(){}.getType();
-                List<ServerPost> loaded = gson.fromJson(r, t);
-                if(loaded != null) posts = loaded;
-                r.close();
-            }
-        } catch(Exception e) {
-            e.printStackTrace();
-        }
-    }
-}
-
-// ============================================================
-// SERVER-SIDE MESSAGE STORE
-// ============================================================
-class ServerMessageStore {
-    private static final String FILE = "data/messages.json";
-    private static final Gson gson = new GsonBuilder().setPrettyPrinting().create();
-    private static List<ServerMessage> messages = new ArrayList<>();
-    private static final Object lock = new Object();
-
-    static {
-        loadMessages();
-    }
-
-    static class ServerMessage {
-        String sender;
-        String recipient;
-        String text;
-        long timestamp;
-        boolean read = false;
-
-        ServerMessage(String s, String r, String t) {
-            sender = s;
-            recipient = r;
-            text = t;
-            timestamp = System.currentTimeMillis();
-        }
-    }
-
-    public static void sendMessage(String sender, String recipient, String text) {
-        synchronized(lock) {
-            messages.add(0, new ServerMessage(sender, recipient, text));
-            save();
-        }
-    }
-
-    public static JsonArray getConversationAsJson(String user1, String user2) {
-        synchronized(lock) {
-            List<ServerMessage> convo = new ArrayList<>();
-            for(ServerMessage m : messages) {
-                if((m.sender.equals(user1) && m.recipient.equals(user2)) ||
-                   (m.sender.equals(user2) && m.recipient.equals(user1))) {
-                    convo.add(m);
-                }
-            }
-            return gson.toJsonTree(convo).getAsJsonArray();
-        }
-    }
-
-    public static Set<String> getContacts(String username) {
-        synchronized(lock) {
-            Set<String> contacts = new HashSet<>();
-            for(ServerMessage m : messages) {
-                if(m.sender.equals(username)) contacts.add(m.recipient);
-                if(m.recipient.equals(username)) contacts.add(m.sender);
-            }
-            return contacts;
-        }
-    }
-
-    public static int getUnreadCount(String recipient) {
-        synchronized(lock) {
-            int count = 0;
-            for(ServerMessage m : messages) {
-                if(m.recipient.equals(recipient) && !m.read) count++;
-            }
-            return count;
-        }
-    }
-
-    private static void save() {
-        try(Writer w = new java.io.FileWriter(FILE)) {
-            gson.toJson(messages, w);
-        } catch(Exception e) {
-            e.printStackTrace();
-        }
-    }
-
-    private static void loadMessages() {
-        try {
-            if(new File(FILE).exists()) {
-                Reader r = new java.io.FileReader(FILE);
-                Type t = new TypeToken<List<ServerMessage>>(){}.getType();
-                List<ServerMessage> loaded = gson.fromJson(r, t);
-                if(loaded != null) messages = loaded;
-                r.close();
-            }
-        } catch(Exception e) {
-            e.printStackTrace();
+            if (handleOptionsOrReject(exchange, "GET")) return;
+            sendError(exchange, 501, "Media download is not available in this release");
         }
     }
 }
