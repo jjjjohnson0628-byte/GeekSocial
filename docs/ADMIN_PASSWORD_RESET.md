@@ -6,7 +6,7 @@ The server accepts the reset only when `ADMIN_API_KEY` is set on the server **an
 
 If the username does not exist yet, the reset creates that account. That lets Joseph restore names such as `PimpKalone`, `Rockstar1897`, `User1`, and `test` after the old file-backed data was wiped.
 
-The new password is stored with the salted PBKDF2 hash. Existing login sessions for that user are cleared.
+The new password is stored with the salted PBKDF2 hash. Existing login sessions for that user are cleared. The reset writes to MongoDB when `MONGODB_URI` is set.
 
 ## 1. Set the key on Render
 
@@ -14,12 +14,15 @@ The new password is stored with the salted PBKDF2 hash. Existing login sessions 
    ```bash
    python3 -c "import secrets; print(secrets.token_urlsafe(32))"
    ```
-2. In the Render dashboard for the GeekSocial service, add environment variable:
+2. In the Render dashboard for the GeekSocial service, add:
    - `ADMIN_API_KEY` = that secret
-3. Also set `DATABASE_URL` so the reset writes to Postgres.
-4. Redeploy the service from this branch after the pull request is merged.
+   - `MONGODB_URI` = the Atlas connection string
+   - `MONGODB_DB` = `geeksocial`
+3. Redeploy the service after this pull request is merged.
 
 Do not commit the key. Do not put it in the Android or desktop apps.
+
+See `docs/DATABASE_SETUP.md` for the Atlas cluster, database user, and network-access steps.
 
 ## 2. Reset a password
 

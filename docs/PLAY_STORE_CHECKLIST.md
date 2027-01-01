@@ -60,20 +60,23 @@ Capture phone screenshots of:
 
 Also prepare a 512×512 Play icon. The repo currently has a plain placeholder icon.
 
-## 7. Database and Render environment variables
+## 7. MongoDB Atlas and Render environment variables
 The live server currently stores data on local files, and free Render hosting wipes those files on every redeploy. Before real users sign up:
 
-1. Create a free Postgres database (Render Postgres, Neon, or Supabase). This project does not create that account for you.
-2. Copy the database URL.
-3. In the Render service for `https://geeksocial.onrender.com`, set:
-   - `DATABASE_URL` = the Postgres URL
+1. Create a free MongoDB Atlas **M0** cluster. This project does not create that account for you.
+2. Create a database user with a strong password.
+3. In Atlas Network Access, allow `0.0.0.0/0` so Render can connect. That is convenient and less locked down; the strong password is what protects the cluster.
+4. Copy the `mongodb+srv://` connection string and put the real username and password in it.
+5. In the Render service for `https://geeksocial.onrender.com`, set:
+   - `MONGODB_URI` = the Atlas connection string
+   - `MONGODB_DB` = `geeksocial`
    - `ADMIN_API_KEY` = a long random secret used only for owner password resets
-4. Redeploy the server from this branch after the pull request is merged.
-5. Confirm `https://geeksocial.onrender.com/api/health` returns success.
+6. Redeploy the server from this branch after the pull request is merged.
+7. Confirm `https://geeksocial.onrender.com/api/health` returns success and reports MongoDB storage.
 
-Until `DATABASE_URL` is set, the server falls back to local JSON files, which is fine for development and not durable on free Render.
+Until `MONGODB_URI` is set, the server falls back to local JSON files, which is fine for development and not durable on free Render.
 
-See `docs/DATABASE_SETUP.md`.
+See `docs/DATABASE_SETUP.md` for the full Atlas steps.
 
 ## 8. Deploy the updated server
 The Android app and the updated desktop client need the new API (login tokens, hashed passwords, no leaked password hashes). Deploy this server before asking testers to use the Android app.
