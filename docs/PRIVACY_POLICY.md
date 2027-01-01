@@ -35,7 +35,7 @@ We do not sell personal information. We do not use the first Android release for
 
 ## Where information is stored
 
-Account, post, comment, and message data is stored on the GeekSocial server at `https://geeksocial.onrender.com`. Production data is intended to live in a PostgreSQL database configured with the `DATABASE_URL` environment variable. The Android app talks to that server over HTTPS only.
+Account, post, comment, and message data is stored on the GeekSocial server at `https://geeksocial.onrender.com`. Production data is intended to live in MongoDB Atlas configured with the `MONGODB_URI` environment variable. The Android app talks to that server over HTTPS only.
 
 A login token and username are stored on the device in app-private storage.
 

@@ -147,7 +147,7 @@ QUESTIONS?
 
 1. Is my data persistent?
    → Data in /data folder is ephemeral (lost on redeploy)
-   → Solution: Use database (PostgreSQL add-on for $7/month)
+   → Solution: Use MongoDB Atlas and set MONGODB_URI. See docs/DATABASE_SETUP.md
 
 2. Can I scale?
    → Yes! Render has built-in auto-scaling
@@ -162,11 +162,11 @@ QUESTIONS?
 NEXT: Database Setup (Optional)
 ================================
 
-To persist data across redeployments, add PostgreSQL:
-1. In Render Dashboard → Create PostgreSQL
-2. Update SocialAppServer to use JDBC
-3. Set DATABASE_URL environment variable
+To persist data across redeployments, use MongoDB Atlas:
+1. Create a free M0 cluster, database user, and network access rule
+2. Set MONGODB_URI, MONGODB_DB, and ADMIN_API_KEY on the Render service
+3. Redeploy
 
-(Can implement if needed - let me know!)
+See docs/DATABASE_SETUP.md for the exact steps.
 
 =====================================

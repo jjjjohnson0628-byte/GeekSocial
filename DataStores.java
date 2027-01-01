@@ -4,10 +4,11 @@ public final class DataStores {
     private DataStores() {}
 
     public static DataStore openFromEnvironment() {
-        String databaseUrl = System.getenv("DATABASE_URL");
+        String mongoUri = System.getenv("MONGODB_URI");
         DataStore store;
-        if (databaseUrl != null && !databaseUrl.isBlank()) {
-            store = new PostgresDataStore(databaseUrl);
+        if (mongoUri != null && !mongoUri.isBlank()) {
+            String dbName = System.getenv().getOrDefault("MONGODB_DB", "geeksocial");
+            store = new MongoDataStore(mongoUri, dbName);
         } else {
             String dataDir = System.getenv().getOrDefault("DATA_DIR", "data");
             store = new FileDataStore(new File(dataDir));

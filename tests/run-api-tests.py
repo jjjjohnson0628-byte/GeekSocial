@@ -161,7 +161,7 @@ def start_server(extra_env):
     env["PORT"] = PORT
     env["HOST"] = "127.0.0.1"
     env["ADMIN_API_KEY"] = os.environ.get("ADMIN_API_KEY", "test-admin-key-not-for-production")
-    classpath = f"{ROOT}/out/server:{ROOT}/lib/gson-2.10.1.jar:{ROOT}/lib/postgresql-42.7.7.jar"
+    classpath = f"{ROOT}/out/server:{ROOT}/lib/*"
     proc = subprocess.Popen(
         ["java", "-cp", classpath, "SocialAppServer"],
         cwd=str(ROOT),
@@ -182,14 +182,14 @@ def compile_server():
         "Models.java",
         "DataStore.java",
         "FileDataStore.java",
-        "PostgresDataStore.java",
+        "MongoDataStore.java",
         "DataStores.java",
         "SocialAppServer.java",
     ]
     cmd = [
         "javac",
         "-cp",
-        f"{ROOT}/lib/gson-2.10.1.jar:{ROOT}/lib/postgresql-42.7.7.jar",
+        f"{ROOT}/lib/gson-2.10.1.jar:{ROOT}/lib/bson-5.17.0.jar:{ROOT}/lib/mongodb-driver-core-5.17.0.jar:{ROOT}/lib/mongodb-driver-sync-5.17.0.jar:{ROOT}/lib/slf4j-api-2.0.5.jar",
         "-d",
         str(out),
         *[str(ROOT / s) for s in sources],
@@ -212,17 +212,18 @@ def main():
         proc.terminate()
         proc.wait(timeout=5)
 
-    database_url = os.environ.get("TEST_DATABASE_URL")
-    if database_url:
-        proc = start_server({"DATABASE_URL": database_url})
+    mongo_uri = os.environ.get("TEST_MONGODB_URI")
+    if mongo_uri:
+        db_name = os.environ.get("TEST_MONGODB_DB", "geeksocial_test")
+        proc = start_server({"MONGODB_URI": mongo_uri, "MONGODB_DB": db_name})
         try:
             wait_for_server()
-            run_suite("postgres-store")
+            run_suite("mongodb-store")
         finally:
             proc.terminate()
             proc.wait(timeout=5)
     else:
-        print("SKIP postgres-store (set TEST_DATABASE_URL to run)")
+        print("SKIP mongodb-store (set TEST_MONGODB_URI to run)")
 
     print("All API tests passed")
 

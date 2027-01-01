@@ -10,4 +10,4 @@ fi
 echo "Compiling SocialAppServer..."
 bash scripts/build-server.sh
 echo "Starting server on http://127.0.0.1:${PORT:-8080} ..."
-java -cp "out/server:lib/gson-2.10.1.jar:lib/postgresql-42.7.7.jar" SocialAppServer
+java -cp "out/server:lib/*" SocialAppServer

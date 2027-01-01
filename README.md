@@ -7,7 +7,7 @@ The desktop look is unchanged. Android uses the same plain purple and green layo
 ## What to read first
 
 - [docs/BUGS_FIXED.md](docs/BUGS_FIXED.md) — bugs fixed in this pass
-- [docs/DATABASE_SETUP.md](docs/DATABASE_SETUP.md) — Postgres on Render, local file fallback
+- [docs/DATABASE_SETUP.md](docs/DATABASE_SETUP.md) — MongoDB Atlas on Render, local file fallback
 - [docs/PLAY_STORE_CHECKLIST.md](docs/PLAY_STORE_CHECKLIST.md) — what Joseph must do to publish
 - [docs/PRIVACY_POLICY.md](docs/PRIVACY_POLICY.md) — privacy policy draft
 - [docs/STORE_LISTING.md](docs/STORE_LISTING.md) — Play listing draft
@@ -22,7 +22,8 @@ The server defaults to `https://geeksocial.onrender.com` for clients.
 bash scripts/run-server.sh
 
 # Permanent storage
-export DATABASE_URL=postgres://USER:PASSWORD@HOST:5432/DBNAME
+export MONGODB_URI='mongodb+srv://USER:PASSWORD@CLUSTER.mongodb.net/?retryWrites=true&w=majority'
+export MONGODB_DB=geeksocial
 bash scripts/run-server.sh
 ```
 
@@ -68,14 +69,14 @@ export GEEKSOCIAL_KEY_PASSWORD=...
 ./gradlew bundleRelease
 ```
 
-The Android app needs the updated server from this branch. The current live Render deploy still uses the old file-backed API until Joseph attaches Postgres and redeploys.
+The Android app needs the updated server from this branch. The current live Render deploy still uses the old file-backed API until Joseph attaches MongoDB Atlas and redeploys.
 
 ## Tests
 
 ```bash
 bash scripts/test.sh
-# optional Postgres pass
-TEST_DATABASE_URL=postgresql://USER:PASSWORD@127.0.0.1:5432/geeksocial python3 tests/run-api-tests.py
+# optional MongoDB pass
+TEST_MONGODB_URI=mongodb://127.0.0.1:27017 python3 tests/run-api-tests.py
 ```
 
 ## Security notes

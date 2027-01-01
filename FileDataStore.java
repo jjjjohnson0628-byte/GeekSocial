@@ -16,7 +16,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Local JSON fallback used when DATABASE_URL is not set.
+ * Local JSON fallback used when MONGODB_URI is not set.
  * Files live under DATA_DIR (default: data/) and are gitignored.
  */
 public class FileDataStore implements DataStore {

@@ -307,7 +307,7 @@ public class SocialAppServer {
             Map<String, Object> response = new LinkedHashMap<>();
             response.put("success", true);
             response.put("status", "ok");
-            response.put("storage", store.storageName().startsWith("postgresql") ? "postgresql" : "local-files");
+            response.put("storage", store.storageName().startsWith("mongodb") ? "mongodb" : "local-files");
             sendJsonResponse(exchange, 200, response);
         }
     }
