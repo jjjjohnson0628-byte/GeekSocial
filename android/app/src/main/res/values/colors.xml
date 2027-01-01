@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="back">#40245E</color>
+    <color name="fore">#1B5E20</color>
+    <color name="accent1">#388E3C</color>
+    <color name="accent2">#00C853</color>
+    <color name="black">#000000</color>
+    <color name="white">#FFFFFF</color>
+    <color name="author_bar">#B4F0B4</color>
+    <color name="messages_btn">#6496FF</color>
+</resources>

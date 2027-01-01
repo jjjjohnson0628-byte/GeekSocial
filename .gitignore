@@ -3,10 +3,18 @@
 *.jar
 !lib/
 !/lib/*.jar
+!android/gradle/wrapper/gradle-wrapper.jar
+out/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/captures/
 
 # IDE
 .vscode/
 .idea/
+*.iml
 
 # OS
 .DS_Store
@@ -18,17 +26,27 @@ Thumbs.db
 *.bak
 *.tmp
 
-# Data files (local)
-posts.dat
+# User data and local databases — never commit accounts, posts, or messages
+users.json
+posts.json
+messages.json
+profiles.json
+sessions.json
 users.dat
+posts.dat
 profiles.dat
-
-# Local development
 data/
 temp/
 temp_frames*/
 videos/
 media/
+
+# Secrets and signing
+*.keystore
+*.jks
+keystore.properties
+.env
+.env.*
 
 # Project files to exclude
 *.zip
