@@ -52,5 +52,39 @@ public interface DataStore {
 
     void deleteSessionsForUser(String username);
 
+    void acceptTerms(String username);
+
+    boolean hasAcceptedTerms(String username);
+
+    void setBanned(String username, boolean banned);
+
+    void blockUser(String blocker, String blocked);
+
+    void unblockUser(String blocker, String blocked);
+
+    boolean isBlocked(String blocker, String blocked);
+
+    boolean isBlockedEitherWay(String user1, String user2);
+
+    List<String> listBlocked(String blocker);
+
+    Models.ReportRecord addReport(Models.ReportRecord report);
+
+    List<Models.ReportRecord> listReports();
+
+    void resolveReport(int reportId, String status);
+
+    void hidePost(int postId);
+
+    void hideComment(int postId, long commentTimestamp);
+
+    void deleteAccount(String username);
+
+    Models.DeletionRequestRecord addDeletionRequest(String username, String contact, String details);
+
+    List<Models.DeletionRequestRecord> listDeletionRequests();
+
+    void resolveDeletionRequest(int requestId, String status);
+
     String storageName();
 }

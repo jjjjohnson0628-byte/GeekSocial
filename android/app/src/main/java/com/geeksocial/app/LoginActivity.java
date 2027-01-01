@@ -37,8 +37,9 @@ public class LoginActivity extends AppCompatActivity {
                 try {
                     org.json.JSONObject result = ApiClient.login(u, p);
                     Session.save(this, result.getJSONObject("user").getString("username"), result.getString("token"));
+                    boolean terms = result.getJSONObject("user").optBoolean("termsAccepted", false);
                     runOnUiThread(() -> {
-                        startActivity(new Intent(this, FeedActivity.class));
+                        startActivity(new Intent(this, terms ? FeedActivity.class : TermsActivity.class));
                         finish();
                     });
                 } catch (Exception e) {

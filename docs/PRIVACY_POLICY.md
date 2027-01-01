@@ -15,9 +15,10 @@ GeekSocial is a social app. People can create an account, publish posts, comment
 
 When you use GeekSocial, the app and server collect:
 
-- **Account information:** username, password (stored only as a salted hash), and optional display name or profile photo path.
+- **Account information:** username, password (stored only as a salted hash), optional display name or profile photo path, terms-acceptance time, and ban status.
 - **Posts and comments:** text you publish, likes, and comment text.
 - **Messages:** direct messages you send or receive, including sender, recipient, message text, time, and read status.
+- **Safety data:** reports you submit, users you block, and account-deletion requests.
 - **Session data:** a login token stored on your device so you stay signed in.
 
 The first Android release does **not** use the camera, microphone, location, contacts, or live streaming.
@@ -29,25 +30,30 @@ We use this information only to:
 - create and sign in to your account
 - show the feed, comments, follows, and messages
 - keep you signed in
+- review reports, enforce the terms of use, and process deletion requests
 - operate and secure the service
 
 We do not sell personal information. We do not use the first Android release for advertising or third-party analytics.
 
 ## Where information is stored
 
-Account, post, comment, and message data is stored on the GeekSocial server at `https://geeksocial.onrender.com`. Production data is intended to live in MongoDB Atlas configured with the `MONGODB_URI` environment variable. The Android app talks to that server over HTTPS only.
+Account, post, comment, message, report, and block data is stored on the GeekSocial server at `https://geeksocial.onrender.com`. Production data is intended to live in MongoDB Atlas configured with the `MONGODB_URI` environment variable. The Android app talks to that server over HTTPS only.
 
 A login token and username are stored on the device in app-private storage.
 
 ## Sharing
 
-Other signed-in users can see your username, display name, public posts, comments, likes, and follow lists. Direct messages are shown to the sender and recipient.
+Other signed-in users can see your username, display name, public posts, comments, likes, and follow lists, unless they are blocked or the content is hidden after a report. Direct messages are shown to the sender and recipient.
 
 We may disclose information if required by law.
 
 ## Retention and deletion
 
-Data stays on the server until it is deleted by the operator or a future account-deletion feature. To request deletion of an account and related posts or messages, contact the developer at the support email published on the Play listing.
+You can delete your account in the Android app from **Account → Delete Account**. You can also delete or request deletion without the app at:
+
+`https://geeksocial.onrender.com/delete-account`
+
+Deletion removes the account, posts, comments, likes, messages, follows, blocks, and sessions. Open reports may be kept only as long as needed to finish a moderation review.
 
 ## Children
 

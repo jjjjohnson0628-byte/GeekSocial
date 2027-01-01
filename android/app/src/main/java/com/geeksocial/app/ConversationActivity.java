@@ -27,6 +27,22 @@ public class ConversationActivity extends AppCompatActivity {
         scroll = findViewById(R.id.scroll);
         EditText input = findViewById(R.id.input);
         Button send = findViewById(R.id.sendBtn);
+        findViewById(R.id.reportBtn).setOnClickListener(v -> new Thread(() -> {
+            try {
+                ApiClient.report(Session.token(this), "user", 0, other, "Reported from messages");
+                runOnUiThread(() -> Toast.makeText(this, "Report submitted", Toast.LENGTH_LONG).show());
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(this, e.getMessage(), Toast.LENGTH_LONG).show());
+            }
+        }).start());
+        findViewById(R.id.blockBtn).setOnClickListener(v -> new Thread(() -> {
+            try {
+                ApiClient.block(Session.token(this), other);
+                runOnUiThread(this::finish);
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(this, e.getMessage(), Toast.LENGTH_LONG).show());
+            }
+        }).start());
         send.setOnClickListener(v -> {
             String text = input.getText().toString().trim();
             if (text.isEmpty()) return;

@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Delete your GeekSocial account</title>
+  <style>
+    body { margin: 0; background: #40245E; color: #00C853; font-family: Arial, sans-serif; }
+    main { max-width: 520px; margin: 0 auto; padding: 20px; }
+    h1, h2 { color: #388E3C; background: #000; display: inline-block; padding: 6px 8px; }
+    input, textarea, button { width: 100%; box-sizing: border-box; margin: 6px 0 12px; padding: 10px; font-size: 16px; }
+    button { background: #1B5E20; color: #40245E; border: 0; }
+    .status { min-height: 1.4em; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Delete your GeekSocial account</h1>
+    <p>This page is for the GeekSocial app by Joseph Johnson. You can request deletion here without opening the app.</p>
+    <h2>Delete now</h2>
+    <p>If you know your username and password, this deletes the account, posts, comments, messages, follows, blocks, and sessions.</p>
+    <label>Username</label>
+    <input id="username" autocomplete="username">
+    <label>Password</label>
+    <input id="password" type="password" autocomplete="current-password">
+    <button id="deleteBtn">Delete my account</button>
+    <h2>Request deletion</h2>
+    <p>If you cannot sign in, send a request. Joseph will review it and delete the account.</p>
+    <label>Username</label>
+    <input id="requestUser">
+    <label>Contact email or phone</label>
+    <input id="contact">
+    <label>Details</label>
+    <textarea id="details" rows="3"></textarea>
+    <button id="requestBtn">Send deletion request</button>
+    <p class="status" id="status"></p>
+  </main>
+  <script>
+    const status = document.getElementById('status');
+    async function post(path, body) {
+      const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const json = await res.json();
+      if (!res.ok || !json.success) throw new Error(json.message || 'Request failed');
+      return json;
+    }
+    document.getElementById('deleteBtn').onclick = async () => {
+      try {
+        await post('/api/account/delete-with-password', {
+          username: document.getElementById('username').value.trim(),
+          password: document.getElementById('password').value
+        });
+        status.textContent = 'Account deleted.';
+      } catch (e) { status.textContent = e.message; }
+    };
+    document.getElementById('requestBtn').onclick = async () => {
+      try {
+        await post('/api/account/deletion-request', {
+          username: document.getElementById('requestUser').value.trim(),
+          contact: document.getElementById('contact').value.trim(),
+          details: document.getElementById('details').value.trim()
+        });
+        status.textContent = 'Deletion request received.';
+      } catch (e) { status.textContent = e.message; }
+    };
+  </script>
+</body>
+</html>

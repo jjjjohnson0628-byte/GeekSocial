@@ -53,6 +53,12 @@ public class MongoDataStore implements DataStore {
         sessions().createIndex(Indexes.ascending("token"), new IndexOptions().unique(true));
         sessions().createIndex(Indexes.ascending("username"));
         sessions().createIndex(Indexes.ascending("expiresAt"));
+        blocks().createIndex(Indexes.ascending("blocker", "blocked"), new IndexOptions().unique(true));
+        blocks().createIndex(Indexes.ascending("blocked"));
+        reports().createIndex(Indexes.ascending("id"), new IndexOptions().unique(true));
+        reports().createIndex(Indexes.ascending("status", "createdAt"));
+        deletionRequests().createIndex(Indexes.ascending("id"), new IndexOptions().unique(true));
+        deletionRequests().createIndex(Indexes.ascending("status", "createdAt"));
     }
 
     @Override
@@ -60,7 +66,9 @@ public class MongoDataStore implements DataStore {
         Document user = new Document("username", username)
             .append("displayName", username)
             .append("passwordHash", passwordHash)
-            .append("profilePhoto", null);
+            .append("profilePhoto", null)
+            .append("termsAcceptedAt", 0L)
+            .append("banned", false);
         try {
             users().insertOne(user);
             return true;
@@ -141,7 +149,7 @@ public class MongoDataStore implements DataStore {
     @Override
     public List<Models.PostRecord> listPosts() {
         List<Models.PostRecord> result = new ArrayList<>();
-        for (Document doc : posts().find().sort(Sorts.orderBy(Sorts.descending("createdAt"), Sorts.descending("id")))) {
+        for (Document doc : posts().find(Filters.ne("hidden", true)).sort(Sorts.orderBy(Sorts.descending("createdAt"), Sorts.descending("id")))) {
             result.add(readPost(doc));
         }
         return result;
@@ -156,7 +164,7 @@ public class MongoDataStore implements DataStore {
 
     @Override
     public Models.PostRecord getPostById(int id) {
-        Document doc = posts().find(Filters.eq("id", id)).first();
+        Document doc = posts().find(Filters.and(Filters.eq("id", id), Filters.ne("hidden", true))).first();
         return doc == null ? null : readPost(doc);
     }
 
@@ -305,6 +313,9 @@ public class MongoDataStore implements DataStore {
         user.displayName = doc.getString("displayName");
         user.passwordHash = doc.getString("passwordHash");
         user.profilePhoto = doc.getString("profilePhoto");
+        Long accepted = doc.getLong("termsAcceptedAt");
+        user.termsAcceptedAt = accepted == null ? 0L : accepted;
+        user.banned = Boolean.TRUE.equals(doc.getBoolean("banned"));
         return user;
     }
 
@@ -321,6 +332,7 @@ public class MongoDataStore implements DataStore {
         List<Document> comments = (List<Document>) doc.get("comments");
         if (comments != null) {
             for (Document commentDoc : comments) {
+                if (Boolean.TRUE.equals(commentDoc.getBoolean("hidden"))) continue;
                 Models.CommentRecord comment = new Models.CommentRecord();
                 comment.author = commentDoc.getString("author");
                 comment.text = commentDoc.getString("text");
@@ -342,10 +354,186 @@ public class MongoDataStore implements DataStore {
         return message;
     }
 
+    @Override
+    public void acceptTerms(String username) {
+        if (findUser(username) == null) throw new IllegalArgumentException("User not found");
+        users().updateOne(Filters.eq("username", username), Updates.set("termsAcceptedAt", System.currentTimeMillis()));
+    }
+
+    @Override
+    public boolean hasAcceptedTerms(String username) {
+        Models.UserRecord user = findUser(username);
+        return user != null && user.termsAcceptedAt > 0;
+    }
+
+    @Override
+    public void setBanned(String username, boolean banned) {
+        if (findUser(username) == null) throw new IllegalArgumentException("User not found");
+        users().updateOne(Filters.eq("username", username), Updates.set("banned", banned));
+        if (banned) deleteSessionsForUser(username);
+    }
+
+    @Override
+    public void blockUser(String blocker, String blocked) {
+        if (blocker.equals(blocked)) throw new IllegalArgumentException("You cannot block yourself");
+        if (findUser(blocked) == null) throw new IllegalArgumentException("User not found");
+        try {
+            blocks().insertOne(new Document("blocker", blocker).append("blocked", blocked));
+        } catch (MongoException e) {
+            if (e.getCode() != 11000) throw e;
+        }
+    }
+
+    @Override
+    public void unblockUser(String blocker, String blocked) {
+        blocks().deleteOne(Filters.and(Filters.eq("blocker", blocker), Filters.eq("blocked", blocked)));
+    }
+
+    @Override
+    public boolean isBlocked(String blocker, String blocked) {
+        return blocks().find(Filters.and(Filters.eq("blocker", blocker), Filters.eq("blocked", blocked))).first() != null;
+    }
+
+    @Override
+    public boolean isBlockedEitherWay(String user1, String user2) {
+        return isBlocked(user1, user2) || isBlocked(user2, user1);
+    }
+
+    @Override
+    public List<String> listBlocked(String blocker) {
+        List<String> result = new ArrayList<>();
+        for (Document doc : blocks().find(Filters.eq("blocker", blocker))) {
+            result.add(doc.getString("blocked"));
+        }
+        return result;
+    }
+
+    @Override
+    public Models.ReportRecord addReport(Models.ReportRecord report) {
+        report.id = nextId("reports");
+        report.status = "open";
+        report.createdAt = System.currentTimeMillis();
+        reports().insertOne(new Document("id", report.id)
+            .append("reporter", report.reporter)
+            .append("targetType", report.targetType)
+            .append("targetId", report.targetId)
+            .append("commentTimestamp", report.commentTimestamp)
+            .append("targetUsername", report.targetUsername)
+            .append("reason", report.reason)
+            .append("status", report.status)
+            .append("createdAt", report.createdAt));
+        return report;
+    }
+
+    @Override
+    public List<Models.ReportRecord> listReports() {
+        List<Models.ReportRecord> result = new ArrayList<>();
+        for (Document doc : reports().find().sort(Sorts.descending("createdAt"))) {
+            result.add(readReport(doc));
+        }
+        return result;
+    }
+
+    @Override
+    public void resolveReport(int reportId, String status) {
+        if (reports().updateOne(Filters.eq("id", reportId), Updates.set("status", status)).getMatchedCount() == 0) {
+            throw new IllegalArgumentException("Report not found");
+        }
+    }
+
+    @Override
+    public void hidePost(int postId) {
+        if (posts().updateOne(Filters.eq("id", postId), Updates.set("hidden", true)).getMatchedCount() == 0) {
+            throw new IllegalArgumentException("Post not found");
+        }
+    }
+
+    @Override
+    public void hideComment(int postId, long commentTimestamp) {
+        Document post = posts().find(Filters.eq("id", postId)).first();
+        if (post == null) throw new IllegalArgumentException("Post not found");
+        posts().updateOne(
+            Filters.and(Filters.eq("id", postId), Filters.eq("comments.timestamp", commentTimestamp)),
+            Updates.set("comments.$.hidden", true)
+        );
+    }
+
+    @Override
+    public void deleteAccount(String username) {
+        if (findUser(username) == null) throw new IllegalArgumentException("User not found");
+        users().deleteOne(Filters.eq("username", username));
+        follows().deleteMany(Filters.or(Filters.eq("follower", username), Filters.eq("followee", username)));
+        posts().deleteMany(Filters.eq("author", username));
+        posts().updateMany(Filters.eq("likes", username), Updates.pull("likes", username));
+        posts().updateMany(Filters.eq("comments.author", username), Updates.pull("comments", new Document("author", username)));
+        messages().deleteMany(Filters.or(Filters.eq("sender", username), Filters.eq("recipient", username)));
+        blocks().deleteMany(Filters.or(Filters.eq("blocker", username), Filters.eq("blocked", username)));
+        sessions().deleteMany(Filters.eq("username", username));
+    }
+
+    @Override
+    public Models.DeletionRequestRecord addDeletionRequest(String username, String contact, String details) {
+        Models.DeletionRequestRecord request = new Models.DeletionRequestRecord();
+        request.id = nextId("deletionRequests");
+        request.username = username;
+        request.contact = contact;
+        request.details = details;
+        request.status = "open";
+        request.createdAt = System.currentTimeMillis();
+        deletionRequests().insertOne(new Document("id", request.id)
+            .append("username", username)
+            .append("contact", contact)
+            .append("details", details)
+            .append("status", request.status)
+            .append("createdAt", request.createdAt));
+        return request;
+    }
+
+    @Override
+    public List<Models.DeletionRequestRecord> listDeletionRequests() {
+        List<Models.DeletionRequestRecord> result = new ArrayList<>();
+        for (Document doc : deletionRequests().find().sort(Sorts.descending("createdAt"))) {
+            Models.DeletionRequestRecord request = new Models.DeletionRequestRecord();
+            request.id = doc.getInteger("id");
+            request.username = doc.getString("username");
+            request.contact = doc.getString("contact");
+            request.details = doc.getString("details");
+            request.status = doc.getString("status");
+            request.createdAt = doc.getLong("createdAt");
+            result.add(request);
+        }
+        return result;
+    }
+
+    @Override
+    public void resolveDeletionRequest(int requestId, String status) {
+        if (deletionRequests().updateOne(Filters.eq("id", requestId), Updates.set("status", status)).getMatchedCount() == 0) {
+            throw new IllegalArgumentException("Deletion request not found");
+        }
+    }
+
+    private Models.ReportRecord readReport(Document doc) {
+        Models.ReportRecord report = new Models.ReportRecord();
+        report.id = doc.getInteger("id");
+        report.reporter = doc.getString("reporter");
+        report.targetType = doc.getString("targetType");
+        report.targetId = doc.getInteger("targetId", 0);
+        Long commentTimestamp = doc.getLong("commentTimestamp");
+        report.commentTimestamp = commentTimestamp == null ? 0L : commentTimestamp;
+        report.targetUsername = doc.getString("targetUsername");
+        report.reason = doc.getString("reason");
+        report.status = doc.getString("status");
+        report.createdAt = doc.getLong("createdAt");
+        return report;
+    }
+
     private MongoCollection<Document> users() { return db.getCollection("users"); }
     private MongoCollection<Document> follows() { return db.getCollection("follows"); }
     private MongoCollection<Document> posts() { return db.getCollection("posts"); }
     private MongoCollection<Document> messages() { return db.getCollection("messages"); }
     private MongoCollection<Document> sessions() { return db.getCollection("sessions"); }
     private MongoCollection<Document> counters() { return db.getCollection("counters"); }
+    private MongoCollection<Document> blocks() { return db.getCollection("blocks"); }
+    private MongoCollection<Document> reports() { return db.getCollection("reports"); }
+    private MongoCollection<Document> deletionRequests() { return db.getCollection("deletionRequests"); }
 }

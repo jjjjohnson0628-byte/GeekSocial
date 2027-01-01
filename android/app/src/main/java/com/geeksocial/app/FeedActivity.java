@@ -34,6 +34,7 @@ public class FeedActivity extends AppCompatActivity {
 
         findViewById(R.id.refreshBtn).setOnClickListener(v -> loadFeed());
         findViewById(R.id.messagesBtn).setOnClickListener(v -> startActivity(new Intent(this, MessagesActivity.class)));
+        findViewById(R.id.accountBtn).setOnClickListener(v -> startActivity(new Intent(this, AccountActivity.class)));
         findViewById(R.id.logoutBtn).setOnClickListener(v -> {
             String token = Session.token(this);
             Session.clear(this);
@@ -68,7 +69,7 @@ public class FeedActivity extends AppCompatActivity {
         status.setText("Loading feed...");
         new Thread(() -> {
             try {
-                JSONArray posts = ApiClient.listPosts();
+                JSONArray posts = ApiClient.listPosts(Session.token(this));
                 runOnUiThread(() -> render(posts));
             } catch (Exception e) {
                 runOnUiThread(() -> status.setText(e.getMessage()));
@@ -144,6 +145,30 @@ public class FeedActivity extends AppCompatActivity {
                 startActivity(intent);
             });
             actions.addView(commentBtn);
+
+            if (!me.equals(post.optString("author"))) {
+                Button reportBtn = new Button(this);
+                reportBtn.setText("Report");
+                reportBtn.setBackgroundColor(Color.parseColor("#1B5E20"));
+                reportBtn.setTextColor(Color.parseColor("#40245E"));
+                reportBtn.setOnClickListener(v -> promptReport("post", postId, post.optString("author")));
+                actions.addView(reportBtn);
+
+                Button blockBtn = new Button(this);
+                blockBtn.setText("Block");
+                blockBtn.setBackgroundColor(Color.parseColor("#1B5E20"));
+                blockBtn.setTextColor(Color.parseColor("#40245E"));
+                String authorName = post.optString("author");
+                blockBtn.setOnClickListener(v -> new Thread(() -> {
+                    try {
+                        ApiClient.block(Session.token(this), authorName);
+                        runOnUiThread(this::loadFeed);
+                    } catch (Exception e) {
+                        runOnUiThread(() -> Toast.makeText(this, e.getMessage(), Toast.LENGTH_LONG).show());
+                    }
+                }).start());
+                actions.addView(blockBtn);
+            }
             card.addView(actions);
 
             if (comments != null) {
@@ -159,5 +184,23 @@ public class FeedActivity extends AppCompatActivity {
 
             feedList.addView(card);
         }
+    }
+
+    private void promptReport(String type, int targetId, String targetUsername) {
+        android.widget.EditText input = new android.widget.EditText(this);
+        new androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("Report")
+            .setMessage("Describe the problem")
+            .setView(input)
+            .setPositiveButton("Send", (d, w) -> new Thread(() -> {
+                try {
+                    ApiClient.report(Session.token(this), type, targetId, targetUsername, input.getText().toString());
+                    runOnUiThread(() -> Toast.makeText(this, "Report submitted", Toast.LENGTH_LONG).show());
+                } catch (Exception e) {
+                    runOnUiThread(() -> Toast.makeText(this, e.getMessage(), Toast.LENGTH_LONG).show());
+                }
+            }).start())
+            .setNegativeButton("Cancel", null)
+            .show();
     }
 }

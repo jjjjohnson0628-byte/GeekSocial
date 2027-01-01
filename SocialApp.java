@@ -272,6 +272,13 @@ class SignupPanel {
             JOptionPane.showMessageDialog(window, "Passwords do not match", "Error", JOptionPane.ERROR_MESSAGE);
             return;
         }
+        int terms = JOptionPane.showConfirmDialog(
+            window,
+            "GeekSocial terms: no illegal, sexual, hateful, harassing, or spam content.\nUsers can report and block others.\nDo you accept these terms?",
+            "Terms of Use",
+            JOptionPane.YES_NO_OPTION
+        );
+        if (terms != JOptionPane.YES_OPTION) return;
         try {
             Validation.requireUsername(u);
             Validation.requirePassword(p);

@@ -16,8 +16,10 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Executors;
 
 public class SocialAppServer {
@@ -36,8 +38,19 @@ public class SocialAppServer {
         server = HttpServer.create(new InetSocketAddress(host, PORT), 0);
         server.setExecutor(Executors.newFixedThreadPool(10));
 
+        server.createContext("/terms", new PageHandler("web/terms.html"));
+        server.createContext("/privacy", new PageHandler("web/privacy.html"));
+        server.createContext("/delete-account", new PageHandler("web/delete-account.html"));
+        server.createContext("/moderation", new PageHandler("web/moderation.html"));
+
         server.createContext("/api/health", new HealthHandler());
         server.createContext("/api/admin/reset-password", new AdminResetPasswordHandler());
+        server.createContext("/api/admin/reports", new AdminReportsHandler());
+        server.createContext("/api/admin/reports/resolve", new AdminResolveReportHandler());
+        server.createContext("/api/admin/content/hide", new AdminHideContentHandler());
+        server.createContext("/api/admin/users/ban", new AdminBanUserHandler());
+        server.createContext("/api/admin/deletion-requests", new AdminDeletionRequestsHandler());
+        server.createContext("/api/admin/deletion-requests/fulfill", new AdminFulfillDeletionHandler());
         server.createContext("/api/users/register", new RegisterHandler());
         server.createContext("/api/users/login", new LoginHandler());
         server.createContext("/api/users/logout", new LogoutHandler());
@@ -58,6 +71,15 @@ public class SocialAppServer {
         server.createContext("/api/messages/contacts", new GetContactsHandler());
         server.createContext("/api/messages/unread", new GetUnreadCountHandler());
         server.createContext("/api/messages/read", new MarkReadHandler());
+
+        server.createContext("/api/users/accept-terms", new AcceptTermsHandler());
+        server.createContext("/api/users/block", new BlockHandler());
+        server.createContext("/api/users/unblock", new UnblockHandler());
+        server.createContext("/api/users/blocked", new ListBlockedHandler());
+        server.createContext("/api/users/delete", new DeleteAccountHandler());
+        server.createContext("/api/reports", new CreateReportHandler());
+        server.createContext("/api/account/delete-with-password", new DeleteWithPasswordHandler());
+        server.createContext("/api/account/deletion-request", new DeletionRequestHandler());
 
         server.createContext("/api/media/upload", new UploadMediaHandler());
         server.createContext("/api/media/download", new DownloadMediaHandler());
@@ -187,10 +209,36 @@ public class SocialAppServer {
         json.put("profilePhoto", user.profilePhoto);
         json.put("followers", user.followers);
         json.put("following", user.following);
+        json.put("termsAccepted", user.termsAcceptedAt > 0);
         return json;
     }
 
+    static String optionalAuth(HttpExchange exchange) {
+        try {
+            return requireAuth(exchange);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    static void requireTerms(String username) {
+        if (!store.hasAcceptedTerms(username)) {
+            throw new IllegalArgumentException("Accept the GeekSocial terms of use before posting, commenting, or messaging");
+        }
+    }
+
+    static boolean hiddenFromViewer(String viewer, String author) {
+        if (author == null) return false;
+        Models.UserRecord user = store.findUser(author);
+        if (user != null && user.banned) return true;
+        return viewer != null && store.isBlockedEitherWay(viewer, author);
+    }
+
     static Map<String, Object> publicPost(Models.PostRecord post) {
+        return publicPost(post, null);
+    }
+
+    static Map<String, Object> publicPost(Models.PostRecord post, String viewer) {
         Map<String, Object> json = new LinkedHashMap<>();
         json.put("id", post.id);
         json.put("author", post.author);
@@ -200,6 +248,7 @@ public class SocialAppServer {
         json.put("likes", post.likes);
         List<Map<String, Object>> comments = new ArrayList<>();
         for (Models.CommentRecord comment : post.comments) {
+            if (hiddenFromViewer(viewer, comment.author)) continue;
             Map<String, Object> c = new LinkedHashMap<>();
             c.put("author", comment.author);
             c.put("text", comment.text);
@@ -320,7 +369,12 @@ public class SocialAppServer {
                 JsonObject body = readJson(exchange);
                 String username = Validation.requireUsername(requireString(body, "username"));
                 String password = Validation.requirePassword(requireString(body, "password"));
-                boolean created = store.register(username, PasswordHasher.hash(password));
+                    boolean accepted = body.has("acceptedTerms") && body.get("acceptedTerms").getAsBoolean();
+                    if (!accepted) {
+                        throw new IllegalArgumentException("You must accept the terms of use to create an account");
+                    }
+                    boolean created = store.register(username, PasswordHasher.hash(password));
+                    if (created) store.acceptTerms(username);
                 if (!created) {
                     sendError(exchange, 400, "Username already taken");
                     return;
@@ -346,6 +400,10 @@ public class SocialAppServer {
                 Models.UserRecord user = store.findUser(username);
                 if (user == null || !PasswordHasher.verify(password, user.passwordHash)) {
                     sendError(exchange, 401, "Invalid username or password");
+                    return;
+                }
+                if (user.banned) {
+                    sendError(exchange, 403, "This account is suspended");
                     return;
                 }
                 if (PasswordHasher.needsRehash(user.passwordHash)) {
@@ -482,6 +540,7 @@ public class SocialAppServer {
             if (handleOptionsOrReject(exchange, "POST")) return;
             try {
                 String author = requireAuth(exchange);
+                requireTerms(author);
                 JsonObject body = readJson(exchange);
                 String media = Validation.optionalMedia(optionalString(body, "media"));
                 String text = Validation.requirePostContent(optionalString(body, "text"), media);
@@ -502,9 +561,11 @@ public class SocialAppServer {
         public void handle(HttpExchange exchange) throws IOException {
             if (handleOptionsOrReject(exchange, "GET")) return;
             try {
+                String viewer = optionalAuth(exchange);
                 List<Map<String, Object>> posts = new ArrayList<>();
                 for (Models.PostRecord post : store.listPosts()) {
-                    posts.add(publicPost(post));
+                    if (hiddenFromViewer(viewer, post.author)) continue;
+                    posts.add(publicPost(post, viewer));
                 }
                 Map<String, Object> response = new LinkedHashMap<>();
                 response.put("success", true);
@@ -552,8 +613,12 @@ public class SocialAppServer {
             if (handleOptionsOrReject(exchange, "POST")) return;
             try {
                 String author = requireAuth(exchange);
+                requireTerms(author);
                 JsonObject body = readJson(exchange);
                 Models.PostRecord post = resolvePost(body);
+                if (hiddenFromViewer(author, post.author)) {
+                    throw new IllegalArgumentException("Post not found");
+                }
                 String text = Validation.requireComment(requireString(body, "text"));
                 store.addComment(post.id, author, text);
                 sendJsonResponse(exchange, 200, Map.of("success", true, "message", "Comment added"));
@@ -569,10 +634,14 @@ public class SocialAppServer {
             if (handleOptionsOrReject(exchange, "POST")) return;
             try {
                 String sender = requireAuth(exchange);
+                requireTerms(sender);
                 JsonObject body = readJson(exchange);
                 String recipient = Validation.requireUsername(requireString(body, "recipient"));
                 if (sender.equals(recipient)) {
                     throw new IllegalArgumentException("You cannot message yourself");
+                }
+                if (store.isBlockedEitherWay(sender, recipient)) {
+                    throw new IllegalArgumentException("You cannot message this user");
                 }
                 if (store.findUser(recipient) == null) {
                     throw new IllegalArgumentException("Recipient not found");
@@ -605,6 +674,9 @@ public class SocialAppServer {
                 if (other == null || other.isBlank()) {
                     throw new IllegalArgumentException("Conversation partner is required");
                 }
+                if (store.isBlockedEitherWay(username, other)) {
+                    throw new IllegalArgumentException("You cannot view this conversation");
+                }
                 List<Map<String, Object>> messages = new ArrayList<>();
                 for (Models.MessageRecord message : store.getConversation(username, other)) {
                     messages.add(publicMessage(message));
@@ -627,7 +699,11 @@ public class SocialAppServer {
                 String username = requireAuth(exchange);
                 Map<String, Object> response = new LinkedHashMap<>();
                 response.put("success", true);
-                response.put("contacts", store.getContacts(username));
+                Set<String> contacts = new LinkedHashSet<>();
+                for (String contact : store.getContacts(username)) {
+                    if (!store.isBlockedEitherWay(username, contact)) contacts.add(contact);
+                }
+                response.put("contacts", contacts);
                 sendJsonResponse(exchange, 200, response);
             } catch (Exception e) {
                 handleFailure(exchange, e);
@@ -685,6 +761,303 @@ public class SocialAppServer {
         public void handle(HttpExchange exchange) throws IOException {
             if (handleOptionsOrReject(exchange, "GET")) return;
             sendError(exchange, 501, "Media download is not available in this release");
+        }
+    }
+
+    static void requireAdmin(HttpExchange exchange) {
+        String provided = exchange.getRequestHeaders().getFirst("X-Admin-Key");
+        if (!adminKeyMatches(provided)) {
+            throw new AuthException("Admin authentication required");
+        }
+    }
+
+    static class PageHandler implements HttpHandler {
+        private final String path;
+        PageHandler(String path) { this.path = path; }
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+                sendError(exchange, 405, "Method not allowed");
+                return;
+            }
+            java.nio.file.Path file = java.nio.file.Paths.get(path);
+            if (!java.nio.file.Files.exists(file)) {
+                sendError(exchange, 404, "Page not found");
+                return;
+            }
+            byte[] bytes = java.nio.file.Files.readAllBytes(file);
+            exchange.getResponseHeaders().set("Content-Type", "text/html; charset=utf-8");
+            exchange.sendResponseHeaders(200, bytes.length);
+            exchange.getResponseBody().write(bytes);
+            exchange.close();
+        }
+    }
+
+    static class AcceptTermsHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if (handleOptionsOrReject(exchange, "POST")) return;
+            try {
+                String username = requireAuth(exchange);
+                store.acceptTerms(username);
+                sendJsonResponse(exchange, 200, Map.of("success", true));
+            } catch (Exception e) {
+                handleFailure(exchange, e);
+            }
+        }
+    }
+
+    static class BlockHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if (handleOptionsOrReject(exchange, "POST")) return;
+            try {
+                String username = requireAuth(exchange);
+                String target = Validation.requireUsername(requireString(readJson(exchange), "username"));
+                store.blockUser(username, target);
+                sendJsonResponse(exchange, 200, Map.of("success", true));
+            } catch (Exception e) {
+                handleFailure(exchange, e);
+            }
+        }
+    }
+
+    static class UnblockHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if (handleOptionsOrReject(exchange, "POST")) return;
+            try {
+                String username = requireAuth(exchange);
+                String target = Validation.requireUsername(requireString(readJson(exchange), "username"));
+                store.unblockUser(username, target);
+                sendJsonResponse(exchange, 200, Map.of("success", true));
+            } catch (Exception e) {
+                handleFailure(exchange, e);
+            }
+        }
+    }
+
+    static class ListBlockedHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if (handleOptionsOrReject(exchange, "GET")) return;
+            try {
+                String username = requireAuth(exchange);
+                Map<String, Object> response = new LinkedHashMap<>();
+                response.put("success", true);
+                response.put("blocked", store.listBlocked(username));
+                sendJsonResponse(exchange, 200, response);
+            } catch (Exception e) {
+                handleFailure(exchange, e);
+            }
+        }
+    }
+
+    static class DeleteAccountHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if (handleOptionsOrReject(exchange, "POST")) return;
+            try {
+                String username = requireAuth(exchange);
+                JsonObject body = readJson(exchange);
+                String password = requireString(body, "password");
+                Models.UserRecord user = store.findUser(username);
+                if (user == null || !PasswordHasher.verify(password, user.passwordHash)) {
+                    throw new AuthException("Invalid username or password");
+                }
+                store.deleteAccount(username);
+                sendJsonResponse(exchange, 200, Map.of("success", true, "message", "Account deleted"));
+            } catch (Exception e) {
+                handleFailure(exchange, e);
+            }
+        }
+    }
+
+    static class CreateReportHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if (handleOptionsOrReject(exchange, "POST")) return;
+            try {
+                String reporter = requireAuth(exchange);
+                JsonObject body = readJson(exchange);
+                Models.ReportRecord report = new Models.ReportRecord();
+                report.reporter = reporter;
+                report.targetType = requireString(body, "targetType");
+                report.targetId = body.has("targetId") ? body.get("targetId").getAsInt() : 0;
+                report.commentTimestamp = body.has("commentTimestamp") ? body.get("commentTimestamp").getAsLong() : 0L;
+                report.targetUsername = optionalString(body, "targetUsername");
+                report.reason = requireString(body, "reason").trim();
+                if (report.reason.isEmpty() || report.reason.length() > 500) {
+                    throw new IllegalArgumentException("Reason is required and must be under 500 characters");
+                }
+                if (!List.of("post", "comment", "message", "user").contains(report.targetType)) {
+                    throw new IllegalArgumentException("targetType must be post, comment, message, or user");
+                }
+                store.addReport(report);
+                sendJsonResponse(exchange, 200, Map.of("success", true, "message", "Report submitted"));
+            } catch (Exception e) {
+                handleFailure(exchange, e);
+            }
+        }
+    }
+
+    static class DeleteWithPasswordHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if (handleOptionsOrReject(exchange, "POST")) return;
+            try {
+                JsonObject body = readJson(exchange);
+                String username = Validation.requireUsername(requireString(body, "username"));
+                String password = requireString(body, "password");
+                Models.UserRecord user = store.findUser(username);
+                if (user == null || !PasswordHasher.verify(password, user.passwordHash)) {
+                    throw new AuthException("Invalid username or password");
+                }
+                store.deleteAccount(username);
+                sendJsonResponse(exchange, 200, Map.of("success", true, "message", "Account deleted"));
+            } catch (Exception e) {
+                handleFailure(exchange, e);
+            }
+        }
+    }
+
+    static class DeletionRequestHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if (handleOptionsOrReject(exchange, "POST")) return;
+            try {
+                JsonObject body = readJson(exchange);
+                String username = Validation.requireUsername(requireString(body, "username"));
+                String contact = requireString(body, "contact").trim();
+                String details = optionalString(body, "details");
+                if (contact.isEmpty() || contact.length() > 120) {
+                    throw new IllegalArgumentException("Contact email or phone is required");
+                }
+                store.addDeletionRequest(username, contact, details == null ? "" : details.trim());
+                sendJsonResponse(exchange, 200, Map.of("success", true, "message", "Deletion request received"));
+            } catch (Exception e) {
+                handleFailure(exchange, e);
+            }
+        }
+    }
+
+    static class AdminReportsHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if (handleOptionsOrReject(exchange, "GET")) return;
+            try {
+                requireAdmin(exchange);
+                List<Map<String, Object>> reports = new ArrayList<>();
+                for (Models.ReportRecord report : store.listReports()) {
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("id", report.id);
+                    row.put("reporter", report.reporter);
+                    row.put("targetType", report.targetType);
+                    row.put("targetId", report.targetId);
+                    row.put("commentTimestamp", report.commentTimestamp);
+                    row.put("targetUsername", report.targetUsername);
+                    row.put("reason", report.reason);
+                    row.put("status", report.status);
+                    row.put("createdAt", report.createdAt);
+                    reports.add(row);
+                }
+                Map<String, Object> response = new LinkedHashMap<>();
+                response.put("success", true);
+                response.put("reports", reports);
+                sendJsonResponse(exchange, 200, response);
+            } catch (Exception e) {
+                handleFailure(exchange, e);
+            }
+        }
+    }
+
+    static class AdminResolveReportHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if (handleOptionsOrReject(exchange, "POST")) return;
+            try {
+                requireAdmin(exchange);
+                JsonObject body = readJson(exchange);
+                store.resolveReport(body.get("reportId").getAsInt(), optionalString(body, "status") == null ? "resolved" : optionalString(body, "status"));
+                sendJsonResponse(exchange, 200, Map.of("success", true));
+            } catch (Exception e) {
+                handleFailure(exchange, e);
+            }
+        }
+    }
+
+    static class AdminHideContentHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if (handleOptionsOrReject(exchange, "POST")) return;
+            try {
+                requireAdmin(exchange);
+                JsonObject body = readJson(exchange);
+                String type = requireString(body, "targetType");
+                if ("post".equals(type)) {
+                    store.hidePost(body.get("targetId").getAsInt());
+                } else if ("comment".equals(type)) {
+                    store.hideComment(body.get("targetId").getAsInt(), body.get("commentTimestamp").getAsLong());
+                } else {
+                    throw new IllegalArgumentException("Can hide a post or comment");
+                }
+                sendJsonResponse(exchange, 200, Map.of("success", true));
+            } catch (Exception e) {
+                handleFailure(exchange, e);
+            }
+        }
+    }
+
+    static class AdminBanUserHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if (handleOptionsOrReject(exchange, "POST")) return;
+            try {
+                requireAdmin(exchange);
+                JsonObject body = readJson(exchange);
+                String username = Validation.requireUsername(requireString(body, "username"));
+                boolean banned = !body.has("banned") || body.get("banned").getAsBoolean();
+                store.setBanned(username, banned);
+                sendJsonResponse(exchange, 200, Map.of("success", true));
+            } catch (Exception e) {
+                handleFailure(exchange, e);
+            }
+        }
+    }
+
+    static class AdminDeletionRequestsHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if (handleOptionsOrReject(exchange, "GET")) return;
+            try {
+                requireAdmin(exchange);
+                Map<String, Object> response = new LinkedHashMap<>();
+                response.put("success", true);
+                response.put("requests", store.listDeletionRequests());
+                sendJsonResponse(exchange, 200, response);
+            } catch (Exception e) {
+                handleFailure(exchange, e);
+            }
+        }
+    }
+
+    static class AdminFulfillDeletionHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if (handleOptionsOrReject(exchange, "POST")) return;
+            try {
+                requireAdmin(exchange);
+                JsonObject body = readJson(exchange);
+                int requestId = body.get("requestId").getAsInt();
+                String username = Validation.requireUsername(requireString(body, "username"));
+                if (store.findUser(username) != null) {
+                    store.deleteAccount(username);
+                }
+                store.resolveDeletionRequest(requestId, "fulfilled");
+                sendJsonResponse(exchange, 200, Map.of("success", true));
+            } catch (Exception e) {
+                handleFailure(exchange, e);
+            }
         }
     }
 }

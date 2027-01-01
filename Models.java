@@ -9,6 +9,8 @@ public final class Models {
         public String displayName;
         public String passwordHash;
         public String profilePhoto;
+        public long termsAcceptedAt;
+        public boolean banned;
         public List<String> followers = new ArrayList<>();
         public List<String> following = new ArrayList<>();
     }
@@ -19,6 +21,7 @@ public final class Models {
         public String text;
         public String media;
         public long timestamp;
+        public boolean hidden;
         public List<String> likes = new ArrayList<>();
         public List<CommentRecord> comments = new ArrayList<>();
     }
@@ -27,6 +30,7 @@ public final class Models {
         public String author;
         public String text;
         public long timestamp;
+        public boolean hidden;
     }
 
     public static class MessageRecord {
@@ -42,5 +46,31 @@ public final class Models {
         public String token;
         public String username;
         public long expiresAt;
+    }
+
+    public static class BlockRecord {
+        public String blocker;
+        public String blocked;
+    }
+
+    public static class ReportRecord {
+        public int id;
+        public String reporter;
+        public String targetType;
+        public int targetId;
+        public long commentTimestamp;
+        public String targetUsername;
+        public String reason;
+        public String status;
+        public long createdAt;
+    }
+
+    public static class DeletionRequestRecord {
+        public int id;
+        public String username;
+        public String contact;
+        public String details;
+        public String status;
+        public long createdAt;
     }
 }

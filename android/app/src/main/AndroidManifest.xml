@@ -27,5 +27,7 @@
         <activity android:name=".CommentsActivity" android:exported="false" />
         <activity android:name=".MessagesActivity" android:exported="false" />
         <activity android:name=".ConversationActivity" android:exported="false" />
+        <activity android:name=".TermsActivity" android:exported="false" />
+        <activity android:name=".AccountActivity" android:exported="false" />
     </application>
 </manifest>

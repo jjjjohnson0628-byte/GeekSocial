@@ -16,10 +16,11 @@ public final class ApiClient {
 
     private ApiClient() {}
 
-    public static JSONObject register(String username, String password) throws Exception {
+    public static JSONObject register(String username, String password, boolean acceptedTerms) throws Exception {
         JSONObject body = new JSONObject();
         body.put("username", username);
         body.put("password", password);
+        body.put("acceptedTerms", acceptedTerms);
         return post("/users/register", body, null);
     }
 
@@ -37,8 +38,8 @@ public final class ApiClient {
         }
     }
 
-    public static JSONArray listPosts() throws Exception {
-        return get("/posts/list", null).getJSONArray("posts");
+    public static JSONArray listPosts(String token) throws Exception {
+        return get("/posts/list", token).getJSONArray("posts");
     }
 
     public static JSONObject createPost(String token, String text) throws Exception {
@@ -93,6 +94,31 @@ public final class ApiClient {
 
     public static int unreadFrom(String token, String from) throws Exception {
         return get("/messages/unread?from=" + URLEncoder.encode(from, "UTF-8"), token).optInt("unreadCount", 0);
+    }
+
+    public static void acceptTerms(String token) throws Exception {
+        post("/users/accept-terms", new JSONObject(), token);
+    }
+
+    public static void report(String token, String targetType, int targetId, String targetUsername, String reason) throws Exception {
+        JSONObject body = new JSONObject();
+        body.put("targetType", targetType);
+        body.put("targetId", targetId);
+        if (targetUsername != null) body.put("targetUsername", targetUsername);
+        body.put("reason", reason);
+        post("/reports", body, token);
+    }
+
+    public static void block(String token, String username) throws Exception {
+        JSONObject body = new JSONObject();
+        body.put("username", username);
+        post("/users/block", body, token);
+    }
+
+    public static void deleteAccount(String token, String password) throws Exception {
+        JSONObject body = new JSONObject();
+        body.put("password", password);
+        post("/users/delete", body, token);
     }
 
     private static JSONObject get(String path, String token) throws Exception {
