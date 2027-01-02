@@ -221,6 +221,20 @@ class LoginPanel extends JPanel {
             }
             try {
                 if (UserStore.validate(u, p)) {
+                    if (NetworkClient.isNetworkEnabled()) {
+                        JsonObject me = NetworkClient.getUser(u);
+                        boolean accepted = me != null && me.has("termsAccepted") && me.get("termsAccepted").getAsBoolean();
+                        if (!accepted) {
+                            int agree = JOptionPane.showConfirmDialog(
+                                this,
+                                "I agree to the Terms of Use and Privacy Policy.\n\nRead them at https://geeksocial.onrender.com/terms and https://geeksocial.onrender.com/privacy",
+                                "Terms of Use and Privacy Policy",
+                                JOptionPane.YES_NO_OPTION
+                            );
+                            if (agree != JOptionPane.YES_OPTION) return;
+                            NetworkClient.acceptTerms();
+                        }
+                    }
                     window.setCurrentUser(u);
                     window.show("feed");
                 } else {
@@ -274,8 +288,8 @@ class SignupPanel {
         }
         int terms = JOptionPane.showConfirmDialog(
             window,
-            "GeekSocial terms: no illegal, sexual, hateful, harassing, or spam content.\nUsers can report and block others.\nDo you accept these terms?",
-            "Terms of Use",
+            "I agree to the Terms of Use and Privacy Policy.\n\nRead them at https://geeksocial.onrender.com/terms and https://geeksocial.onrender.com/privacy\n\nDo you agree?",
+            "Terms of Use and Privacy Policy",
             JOptionPane.YES_NO_OPTION
         );
         if (terms != JOptionPane.YES_OPTION) return;

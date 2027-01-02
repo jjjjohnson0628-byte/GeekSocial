@@ -68,6 +68,8 @@ public class MongoDataStore implements DataStore {
             .append("passwordHash", passwordHash)
             .append("profilePhoto", null)
             .append("termsAcceptedAt", 0L)
+            .append("privacyAcceptedAt", 0L)
+            .append("acceptedPolicyVersion", "")
             .append("banned", false);
         try {
             users().insertOne(user);
@@ -315,6 +317,9 @@ public class MongoDataStore implements DataStore {
         user.profilePhoto = doc.getString("profilePhoto");
         Long accepted = doc.getLong("termsAcceptedAt");
         user.termsAcceptedAt = accepted == null ? 0L : accepted;
+        Long privacyAccepted = doc.getLong("privacyAcceptedAt");
+        user.privacyAcceptedAt = privacyAccepted == null ? 0L : privacyAccepted;
+        user.acceptedPolicyVersion = doc.getString("acceptedPolicyVersion");
         user.banned = Boolean.TRUE.equals(doc.getBoolean("banned"));
         return user;
     }
@@ -357,13 +362,20 @@ public class MongoDataStore implements DataStore {
     @Override
     public void acceptTerms(String username) {
         if (findUser(username) == null) throw new IllegalArgumentException("User not found");
-        users().updateOne(Filters.eq("username", username), Updates.set("termsAcceptedAt", System.currentTimeMillis()));
+        long now = System.currentTimeMillis();
+        users().updateOne(
+            Filters.eq("username", username),
+            Updates.combine(
+                Updates.set("termsAcceptedAt", now),
+                Updates.set("privacyAcceptedAt", now),
+                Updates.set("acceptedPolicyVersion", PolicyVersions.CURRENT)
+            )
+        );
     }
 
     @Override
     public boolean hasAcceptedTerms(String username) {
-        Models.UserRecord user = findUser(username);
-        return user != null && user.termsAcceptedAt > 0;
+        return PolicyVersions.isCurrent(findUser(username));
     }
 
     @Override

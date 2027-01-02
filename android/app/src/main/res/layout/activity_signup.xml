@@ -69,7 +69,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="16dp"
-        android:text="I accept the Terms of Use"
+        android:text="I agree to the Terms of Use and Privacy Policy"
         android:textColor="@color/accent2" />
 
     <Button
@@ -78,6 +78,15 @@
         android:layout_height="wrap_content"
         android:background="@color/fore"
         android:text="Read Terms"
+        android:textColor="@color/back" />
+
+    <Button
+        android:id="@+id/privacyBtn"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:background="@color/fore"
+        android:text="Read Privacy Policy"
         android:textColor="@color/back" />
 
     <Button

@@ -209,7 +209,8 @@ public class SocialAppServer {
         json.put("profilePhoto", user.profilePhoto);
         json.put("followers", user.followers);
         json.put("following", user.following);
-        json.put("termsAccepted", user.termsAcceptedAt > 0);
+        json.put("termsAccepted", PolicyVersions.isCurrent(user));
+        json.put("acceptedPolicyVersion", user.acceptedPolicyVersion);
         return json;
     }
 
@@ -223,7 +224,7 @@ public class SocialAppServer {
 
     static void requireTerms(String username) {
         if (!store.hasAcceptedTerms(username)) {
-            throw new IllegalArgumentException("Accept the GeekSocial terms of use before posting, commenting, or messaging");
+            throw new IllegalArgumentException("Accept the current Terms of Use and Privacy Policy before posting, commenting, or messaging");
         }
     }
 
@@ -369,9 +370,10 @@ public class SocialAppServer {
                 JsonObject body = readJson(exchange);
                 String username = Validation.requireUsername(requireString(body, "username"));
                 String password = Validation.requirePassword(requireString(body, "password"));
-                    boolean accepted = body.has("acceptedTerms") && body.get("acceptedTerms").getAsBoolean();
-                    if (!accepted) {
-                        throw new IllegalArgumentException("You must accept the terms of use to create an account");
+                    boolean acceptedTerms = body.has("acceptedTerms") && body.get("acceptedTerms").getAsBoolean();
+                    boolean acceptedPrivacy = body.has("acceptedPrivacy") && body.get("acceptedPrivacy").getAsBoolean();
+                    if (!acceptedTerms || !acceptedPrivacy) {
+                        throw new IllegalArgumentException("You must agree to the Terms of Use and Privacy Policy to create an account");
                     }
                     boolean created = store.register(username, PasswordHasher.hash(password));
                     if (created) store.acceptTerms(username);

@@ -3,6 +3,8 @@
 This repository is **not** fully ready to publish yet. The code now includes the Play user-generated-content and account-deletion pieces, but Joseph still has to host pages, finish Play Console forms, connect MongoDB, and run closed testing. Nothing has been published, and no cloud accounts were created.
 
 ## What the app now includes
+- Signup requires agreement to the Terms of Use and Privacy Policy
+- Existing users who have not accepted the current policy version see the combined consent screen on next login
 - Terms of use must be accepted before an account can post, comment, or message
 - In-app reporting for posts, comments, and users
 - In-app blocking
@@ -34,17 +36,19 @@ cd android
 ```
 
 ## 3. Host the privacy policy and deletion page
-- Edit `docs/PRIVACY_POLICY.md` and add your support email
-- Host the privacy policy at a public HTTPS URL
-- After this server is deployed, the deletion page is `https://geeksocial.onrender.com/delete-account`
-- Put both URLs in Play Console. The deletion URL must work without the app installed.
+- After this server is deployed, the public privacy policy is `https://geeksocial.onrender.com/privacy`
+- The public terms are `https://geeksocial.onrender.com/terms`
+- The deletion page is `https://geeksocial.onrender.com/delete-account`
+- Put the privacy and deletion URLs in Play Console. The deletion URL must work without the app installed.
+- Contact email on those pages: jjjjohnson0628@gmail.com
 
 ## 4. Data safety form
 Declare that the app collects:
-- Account username and password
-- User-generated posts, comments, and messages
-- Reports and blocks used for moderation
-- Account deletion requests
+- Account username, hashed password, display name, and profile photo path
+- User-generated posts, comments, likes, follows, and messages
+- Reports, blocks, and account deletion requests
+- Login tokens
+- Hosting logs that Render or MongoDB Atlas may keep, which can include IP addresses
 
 Say the data is used for app functionality, transmitted over HTTPS, and not sold. Complete the Data deletion questions: users can delete the account in the app and at the web deletion URL.
 
@@ -52,7 +56,7 @@ Say the data is used for app functionality, transmitted over HTTPS, and not sold
 Complete the IARC questionnaire. Mention user-generated posts, comments, and messages. Confirm the app has terms, reporting, blocking, and moderation.
 
 ## 6. Screenshots and graphics
-Capture phone screenshots of login, signup, terms, feed, comments, messages, report/block, and account deletion. Replace the placeholder icon.
+Capture phone screenshots of login, signup with the Terms and Privacy agreement, feed, comments, messages, report/block, and account deletion. Replace the placeholder icon.
 
 ## 7. MongoDB Atlas and Render
 Follow `docs/DATABASE_SETUP.md`. Set `MONGODB_URI`, `MONGODB_DB`, and `ADMIN_API_KEY`, then redeploy **after** this pull request is reviewed and merged. Merging to main auto-deploys, so do not merge until you are ready.

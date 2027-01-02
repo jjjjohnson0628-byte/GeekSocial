@@ -28,6 +28,19 @@ public class FeedActivity extends AppCompatActivity {
             return;
         }
         setContentView(R.layout.activity_feed);
+        // Existing sessions still need the current Terms and Privacy Policy.
+        new Thread(() -> {
+            try {
+                org.json.JSONObject me = ApiClient.getUser(Session.username(this), Session.token(this));
+                if (me != null && !me.optBoolean("termsAccepted", false)) {
+                    runOnUiThread(() -> {
+                        startActivity(new Intent(this, TermsActivity.class));
+                        finish();
+                    });
+                }
+            } catch (Exception ignored) {
+            }
+        }).start();
         feedList = findViewById(R.id.feedList);
         status = findViewById(R.id.status);
         postInput = findViewById(R.id.postInput);

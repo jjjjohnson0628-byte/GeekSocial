@@ -21,6 +21,7 @@ public final class ApiClient {
         body.put("username", username);
         body.put("password", password);
         body.put("acceptedTerms", acceptedTerms);
+        body.put("acceptedPrivacy", acceptedTerms);
         return post("/users/register", body, null);
     }
 
@@ -65,6 +66,10 @@ public final class ApiClient {
         body.put("postId", postId);
         body.put("text", text);
         post("/posts/comment", body, token);
+    }
+
+    public static JSONObject getUser(String username, String token) throws Exception {
+        return get("/users/get?username=" + URLEncoder.encode(username, "UTF-8"), token).getJSONObject("user");
     }
 
     public static JSONArray listUsers() throws Exception {

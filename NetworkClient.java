@@ -98,6 +98,7 @@ public class NetworkClient {
         body.addProperty("username", username);
         body.addProperty("password", password);
         body.addProperty("acceptedTerms", true);
+        body.addProperty("acceptedPrivacy", true);
         String response = sendRequest("POST", api("/users/register"), body.toString(), false);
         JsonObject result = JsonParser.parseString(response).getAsJsonObject();
         return result.get("success").getAsBoolean();
@@ -116,6 +117,10 @@ public class NetworkClient {
             return result.getAsJsonObject("user");
         }
         return null;
+    }
+
+    public static void acceptTerms() throws Exception {
+        sendRequest("POST", api("/users/accept-terms"), "{}", true);
     }
 
     public static void logoutUser() {

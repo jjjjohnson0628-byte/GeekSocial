@@ -22,6 +22,7 @@ public class SignupActivity extends AppCompatActivity {
         CheckBox termsCheck = findViewById(R.id.termsCheck);
         TextView status = findViewById(R.id.status);
         findViewById(R.id.termsBtn).setOnClickListener(v -> startActivity(new Intent(this, TermsActivity.class)));
+        findViewById(R.id.privacyBtn).setOnClickListener(v -> startActivity(new Intent(this, PrivacyActivity.class)));
 
         createBtn.setOnClickListener(v -> {
             String u = username.getText().toString().trim();
@@ -36,7 +37,7 @@ public class SignupActivity extends AppCompatActivity {
                 return;
             }
             if (!termsCheck.isChecked()) {
-                status.setText("You must accept the terms of use");
+                status.setText("You must agree to the Terms of Use and Privacy Policy");
                 return;
             }
             status.setText("Creating account...");

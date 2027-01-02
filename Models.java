@@ -10,6 +10,8 @@ public final class Models {
         public String passwordHash;
         public String profilePhoto;
         public long termsAcceptedAt;
+        public long privacyAcceptedAt;
+        public String acceptedPolicyVersion;
         public boolean banned;
         public List<String> followers = new ArrayList<>();
         public List<String> following = new ArrayList<>();

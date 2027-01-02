@@ -60,16 +60,16 @@ def run_suite(label):
     status, health = request("GET", "/health")
     expect(status == 200 and health.get("success"), "health")
 
-    status, body = request("POST", "/users/register", {"username": "ab", "password": "secret1", "acceptedTerms": True})
+    status, body = request("POST", "/users/register", {"username": "ab", "password": "secret1", "acceptedTerms": True, "acceptedPrivacy": True})
     expect(status == 400, "short username rejected")
-    status, body = request("POST", "/users/register", {"username": "carol_" + suffix, "password": "secret1"})
-    expect(status == 400, "terms required")
+    status, body = request("POST", "/users/register", {"username": "carol_" + suffix, "password": "secret1", "acceptedTerms": True})
+    expect(status == 400, "privacy consent required")
 
-    status, body = request("POST", "/users/register", {"username": alice_name, "password": "secret1", "acceptedTerms": True})
+    status, body = request("POST", "/users/register", {"username": alice_name, "password": "secret1", "acceptedTerms": True, "acceptedPrivacy": True})
     expect(status == 200 and body.get("success"), f"register alice: {body}")
-    status, body = request("POST", "/users/register", {"username": bob_name, "password": "secret2", "acceptedTerms": True})
+    status, body = request("POST", "/users/register", {"username": bob_name, "password": "secret2", "acceptedTerms": True, "acceptedPrivacy": True})
     expect(status == 200 and body.get("success"), f"register bob: {body}")
-    status, body = request("POST", "/users/register", {"username": alice_name, "password": "secret1", "acceptedTerms": True})
+    status, body = request("POST", "/users/register", {"username": alice_name, "password": "secret1", "acceptedTerms": True, "acceptedPrivacy": True})
     expect(status == 400, "duplicate username")
 
     status, body = request("POST", "/users/login", {"username": alice_name, "password": "nope"})
@@ -179,7 +179,7 @@ def run_suite(label):
     expect(status == 200, f"hide post: {hidden}")
 
     victim = "dave_" + suffix
-    status, _ = request("POST", "/users/register", {"username": victim, "password": "secret9", "acceptedTerms": True})
+    status, _ = request("POST", "/users/register", {"username": victim, "password": "secret9", "acceptedTerms": True, "acceptedPrivacy": True})
     expect(status == 200, "register delete victim")
     status, deleted = request("POST", "/account/delete-with-password", {"username": victim, "password": "secret9"})
     expect(status == 200, f"web delete: {deleted}")
@@ -212,6 +212,7 @@ def compile_server():
     sources = [
         "PasswordHasher.java",
         "Validation.java",
+        "PolicyVersions.java",
         "Models.java",
         "DataStore.java",
         "FileDataStore.java",

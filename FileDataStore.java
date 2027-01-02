@@ -383,7 +383,10 @@ public class FileDataStore implements DataStore {
         synchronized (lock) {
             Models.UserRecord user = users.get(username);
             if (user == null) throw new IllegalArgumentException("User not found");
-            user.termsAcceptedAt = System.currentTimeMillis();
+            long now = System.currentTimeMillis();
+            user.termsAcceptedAt = now;
+            user.privacyAcceptedAt = now;
+            user.acceptedPolicyVersion = PolicyVersions.CURRENT;
             saveUsers();
         }
     }
@@ -391,8 +394,7 @@ public class FileDataStore implements DataStore {
     @Override
     public boolean hasAcceptedTerms(String username) {
         synchronized (lock) {
-            Models.UserRecord user = users.get(username);
-            return user != null && user.termsAcceptedAt > 0;
+            return PolicyVersions.isCurrent(users.get(username));
         }
     }
 
@@ -594,6 +596,8 @@ public class FileDataStore implements DataStore {
         copy.passwordHash = user.passwordHash;
         copy.profilePhoto = user.profilePhoto;
         copy.termsAcceptedAt = user.termsAcceptedAt;
+        copy.privacyAcceptedAt = user.privacyAcceptedAt;
+        copy.acceptedPolicyVersion = user.acceptedPolicyVersion;
         copy.banned = user.banned;
         copy.followers = new ArrayList<>(user.followers);
         copy.following = new ArrayList<>(user.following);
