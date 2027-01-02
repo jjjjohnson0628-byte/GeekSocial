@@ -13,6 +13,7 @@ public class TermsActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_terms);
+        InsetHelper.apply(this, findViewById(R.id.termsRoot));
         ((TextView) findViewById(R.id.termsText)).setText(LegalText.TERMS);
         findViewById(R.id.privacyBtn).setOnClickListener(v -> startActivity(new Intent(this, PrivacyActivity.class)));
         Button accept = findViewById(R.id.acceptBtn);

@@ -159,7 +159,12 @@ public final class ApiClient {
         InputStream stream = status >= 200 && status < 300 ? conn.getInputStream() : conn.getErrorStream();
         String response = readAll(stream);
         conn.disconnect();
-        JSONObject json = response.isEmpty() ? new JSONObject() : new JSONObject(response);
+        JSONObject json;
+        try {
+            json = response.isEmpty() ? new JSONObject() : new JSONObject(response);
+        } catch (Exception parseError) {
+            throw new Exception("Server needs update, try again later");
+        }
         if (status < 200 || status >= 300 || !json.optBoolean("success", status < 300)) {
             throw new Exception(json.optString("message", "HTTP " + status));
         }

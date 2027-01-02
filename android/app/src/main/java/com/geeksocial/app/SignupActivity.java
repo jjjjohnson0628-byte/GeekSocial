@@ -14,6 +14,7 @@ public class SignupActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_signup);
+        InsetHelper.apply(this, findViewById(R.id.signupRoot));
 
         EditText username = findViewById(R.id.username);
         EditText password = findViewById(R.id.password);

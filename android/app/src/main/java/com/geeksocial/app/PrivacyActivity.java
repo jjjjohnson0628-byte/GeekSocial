@@ -10,6 +10,7 @@ public class PrivacyActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_privacy);
+        InsetHelper.apply(this, findViewById(R.id.privacyRoot));
         ((TextView) findViewById(R.id.privacyText)).setText(LegalText.PRIVACY);
     }
 }
