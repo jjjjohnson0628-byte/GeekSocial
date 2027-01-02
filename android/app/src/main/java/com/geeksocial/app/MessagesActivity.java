@@ -32,6 +32,7 @@ public class MessagesActivity extends AppCompatActivity {
             Object selected = spinner.getSelectedItem();
             if (selected != null) openConversation(selected.toString());
         });
+        BottomNav.bind(this, this::load);
     }
 
     @Override

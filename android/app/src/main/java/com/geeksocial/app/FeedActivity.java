@@ -46,16 +46,7 @@ public class FeedActivity extends AppCompatActivity {
         status = findViewById(R.id.status);
         postInput = findViewById(R.id.postInput);
 
-        findViewById(R.id.refreshBtn).setOnClickListener(v -> loadFeed());
-        findViewById(R.id.messagesBtn).setOnClickListener(v -> startActivity(new Intent(this, MessagesActivity.class)));
-        findViewById(R.id.accountBtn).setOnClickListener(v -> startActivity(new Intent(this, AccountActivity.class)));
-        findViewById(R.id.logoutBtn).setOnClickListener(v -> {
-            String token = Session.token(this);
-            Session.clear(this);
-            new Thread(() -> ApiClient.logout(token)).start();
-            startActivity(new Intent(this, LoginActivity.class));
-            finish();
-        });
+        BottomNav.bind(this, this::loadFeed);
         findViewById(R.id.postBtn).setOnClickListener(v -> {
             String text = postInput.getText().toString().trim();
             if (text.isEmpty()) return;
