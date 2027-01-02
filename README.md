@@ -31,6 +31,8 @@ Health check: `GET /api/health`
 
 Passwords are stored with salted PBKDF2. Login returns a bearer token. User APIs no longer return password hashes.
 
+Play safety pages served by the same server: `/terms`, `/privacy`, `/delete-account`, and owner-only `/moderation`.
+
 Owner-only password reset is documented in [docs/ADMIN_PASSWORD_RESET.md](docs/ADMIN_PASSWORD_RESET.md). Set `ADMIN_API_KEY` on Render, then call `POST /api/admin/reset-password` with header `X-Admin-Key`. This is not available in the app UI. After restoring old accounts such as PimpKalone, Rockstar1897, User1, and test, set strong new passwords. Those accounts predate salted hashing and their old hashes were in public files.
 
 ## Desktop client
@@ -88,5 +90,4 @@ Committed account files were removed from tracking and added to `.gitignore`. Th
 - Camera capture
 - Live streaming
 - Media upload/download on the server
-- Account deletion
 - Push notifications

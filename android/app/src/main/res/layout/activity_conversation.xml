@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/conversationRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/back"
@@ -13,6 +14,30 @@
         android:textColor="@color/accent2"
         android:textSize="20sp"
         android:textStyle="bold" />
+
+    <com.geeksocial.app.FlowLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content">
+
+        <Button
+            android:id="@+id/reportBtn"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="8dp"
+            android:background="@color/fore"
+            android:minHeight="48dp"
+            android:text="Report"
+            android:textColor="@color/back" />
+
+        <Button
+            android:id="@+id/blockBtn"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@color/fore"
+            android:minHeight="48dp"
+            android:text="Block"
+            android:textColor="@color/back" />
+    </com.geeksocial.app.FlowLayout>
 
     <ScrollView
         android:id="@+id/scroll"
@@ -44,6 +69,7 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
         android:background="@color/accent1"
+        android:minHeight="48dp"
         android:text="@string/send"
         android:textColor="@color/back" />
 </LinearLayout>

@@ -14,6 +14,8 @@ This first Android release includes:
 - A plain feed of posts
 - Likes and comments
 - Direct messages
+- Report and block
+- Account deletion
 
 The look matches the original GeekSocial desktop app: a simple purple and green layout with no extra visual redesign.
 

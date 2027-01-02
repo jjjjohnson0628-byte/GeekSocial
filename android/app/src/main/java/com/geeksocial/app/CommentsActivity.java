@@ -21,6 +21,7 @@ public class CommentsActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_comments);
+        InsetHelper.apply(this, findViewById(R.id.commentsRoot));
         postId = getIntent().getIntExtra("postId", -1);
         ((TextView) findViewById(R.id.postText)).setText(getIntent().getStringExtra("postText"));
         commentList = findViewById(R.id.commentList);
@@ -47,7 +48,7 @@ public class CommentsActivity extends AppCompatActivity {
     private void load() {
         new Thread(() -> {
             try {
-                JSONArray posts = ApiClient.listPosts();
+                JSONArray posts = ApiClient.listPosts(Session.token(this));
                 JSONObject match = null;
                 for (int i = 0; i < posts.length(); i++) {
                     JSONObject post = posts.getJSONObject(i);
@@ -74,6 +75,22 @@ public class CommentsActivity extends AppCompatActivity {
             view.setTextColor(Color.parseColor("#00C853"));
             view.setPadding(0, 8, 0, 8);
             commentList.addView(view);
+            if (!Session.username(this).equals(comment.optString("author"))) {
+                Button report = new Button(this);
+                report.setText("Report comment");
+                report.setBackgroundColor(Color.parseColor("#1B5E20"));
+                report.setTextColor(Color.parseColor("#40245E"));
+                String author = comment.optString("author");
+                report.setOnClickListener(v -> new Thread(() -> {
+                    try {
+                        ApiClient.report(Session.token(this), "comment", postId, author, "Reported from comments");
+                        runOnUiThread(() -> Toast.makeText(this, "Report submitted", Toast.LENGTH_LONG).show());
+                    } catch (Exception e) {
+                        runOnUiThread(() -> Toast.makeText(this, e.getMessage(), Toast.LENGTH_LONG).show());
+                    }
+                }).start());
+                commentList.addView(report);
+            }
         }
     }
 }

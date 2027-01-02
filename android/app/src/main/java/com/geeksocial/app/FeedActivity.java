@@ -28,19 +28,25 @@ public class FeedActivity extends AppCompatActivity {
             return;
         }
         setContentView(R.layout.activity_feed);
+        InsetHelper.apply(this, findViewById(R.id.feedRoot));
+        // Existing sessions still need the current Terms and Privacy Policy.
+        new Thread(() -> {
+            try {
+                org.json.JSONObject me = ApiClient.getUser(Session.username(this), Session.token(this));
+                if (me != null && !me.optBoolean("termsAccepted", false)) {
+                    runOnUiThread(() -> {
+                        startActivity(new Intent(this, TermsActivity.class));
+                        finish();
+                    });
+                }
+            } catch (Exception ignored) {
+            }
+        }).start();
         feedList = findViewById(R.id.feedList);
         status = findViewById(R.id.status);
         postInput = findViewById(R.id.postInput);
 
-        findViewById(R.id.refreshBtn).setOnClickListener(v -> loadFeed());
-        findViewById(R.id.messagesBtn).setOnClickListener(v -> startActivity(new Intent(this, MessagesActivity.class)));
-        findViewById(R.id.logoutBtn).setOnClickListener(v -> {
-            String token = Session.token(this);
-            Session.clear(this);
-            new Thread(() -> ApiClient.logout(token)).start();
-            startActivity(new Intent(this, LoginActivity.class));
-            finish();
-        });
+        BottomNav.bind(this, this::loadFeed);
         findViewById(R.id.postBtn).setOnClickListener(v -> {
             String text = postInput.getText().toString().trim();
             if (text.isEmpty()) return;
@@ -68,7 +74,7 @@ public class FeedActivity extends AppCompatActivity {
         status.setText("Loading feed...");
         new Thread(() -> {
             try {
-                JSONArray posts = ApiClient.listPosts();
+                JSONArray posts = ApiClient.listPosts(Session.token(this));
                 runOnUiThread(() -> render(posts));
             } catch (Exception e) {
                 runOnUiThread(() -> status.setText(e.getMessage()));
@@ -114,13 +120,14 @@ public class FeedActivity extends AppCompatActivity {
             int commentCount = comments == null ? 0 : comments.length();
             int postId = post.optInt("id");
 
-            LinearLayout actions = new LinearLayout(this);
-            actions.setOrientation(LinearLayout.HORIZONTAL);
+            FlowLayout actions = new FlowLayout(this);
 
             Button likeBtn = new Button(this);
             likeBtn.setText("❤ " + likeCount + (liked ? " (Liked)" : ""));
             likeBtn.setBackgroundColor(Color.parseColor(liked ? "#388E3C" : "#1B5E20"));
             likeBtn.setTextColor(Color.parseColor("#40245E"));
+            likeBtn.setMinHeight(dp(48));
+            setActionMargins(likeBtn);
             boolean alreadyLiked = liked;
             likeBtn.setOnClickListener(v -> new Thread(() -> {
                 try {
@@ -137,6 +144,8 @@ public class FeedActivity extends AppCompatActivity {
             commentBtn.setText("Comments " + commentCount);
             commentBtn.setBackgroundColor(Color.parseColor("#388E3C"));
             commentBtn.setTextColor(Color.parseColor("#40245E"));
+            commentBtn.setMinHeight(dp(48));
+            setActionMargins(commentBtn);
             commentBtn.setOnClickListener(v -> {
                 Intent intent = new Intent(this, CommentsActivity.class);
                 intent.putExtra("postId", postId);
@@ -144,6 +153,34 @@ public class FeedActivity extends AppCompatActivity {
                 startActivity(intent);
             });
             actions.addView(commentBtn);
+
+            if (!me.equals(post.optString("author"))) {
+                Button reportBtn = new Button(this);
+                reportBtn.setText("Report");
+                reportBtn.setBackgroundColor(Color.parseColor("#1B5E20"));
+                reportBtn.setTextColor(Color.parseColor("#40245E"));
+                reportBtn.setMinHeight(dp(48));
+                setActionMargins(reportBtn);
+                reportBtn.setOnClickListener(v -> promptReport("post", postId, post.optString("author")));
+                actions.addView(reportBtn);
+
+                Button blockBtn = new Button(this);
+                blockBtn.setText("Block");
+                blockBtn.setBackgroundColor(Color.parseColor("#1B5E20"));
+                blockBtn.setTextColor(Color.parseColor("#40245E"));
+                blockBtn.setMinHeight(dp(48));
+                setActionMargins(blockBtn);
+                String authorName = post.optString("author");
+                blockBtn.setOnClickListener(v -> new Thread(() -> {
+                    try {
+                        ApiClient.block(Session.token(this), authorName);
+                        runOnUiThread(this::loadFeed);
+                    } catch (Exception e) {
+                        runOnUiThread(() -> Toast.makeText(this, e.getMessage(), Toast.LENGTH_LONG).show());
+                    }
+                }).start());
+                actions.addView(blockBtn);
+            }
             card.addView(actions);
 
             if (comments != null) {
@@ -159,5 +196,34 @@ public class FeedActivity extends AppCompatActivity {
 
             feedList.addView(card);
         }
+    }
+
+    private void setActionMargins(Button button) {
+        FlowLayout.MarginLayoutParams params = new FlowLayout.MarginLayoutParams(
+                FlowLayout.LayoutParams.WRAP_CONTENT, FlowLayout.LayoutParams.WRAP_CONTENT);
+        params.setMargins(0, 0, dp(8), dp(4));
+        button.setLayoutParams(params);
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private void promptReport(String type, int targetId, String targetUsername) {
+        android.widget.EditText input = new android.widget.EditText(this);
+        new androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("Report")
+            .setMessage("Describe the problem")
+            .setView(input)
+            .setPositiveButton("Send", (d, w) -> new Thread(() -> {
+                try {
+                    ApiClient.report(Session.token(this), type, targetId, targetUsername, input.getText().toString());
+                    runOnUiThread(() -> Toast.makeText(this, "Report submitted", Toast.LENGTH_LONG).show());
+                } catch (Exception e) {
+                    runOnUiThread(() -> Toast.makeText(this, e.getMessage(), Toast.LENGTH_LONG).show());
+                }
+            }).start())
+            .setNegativeButton("Cancel", null)
+            .show();
     }
 }

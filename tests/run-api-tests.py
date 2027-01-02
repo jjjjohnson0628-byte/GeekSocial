@@ -60,14 +60,16 @@ def run_suite(label):
     status, health = request("GET", "/health")
     expect(status == 200 and health.get("success"), "health")
 
-    status, body = request("POST", "/users/register", {"username": "ab", "password": "secret1"})
+    status, body = request("POST", "/users/register", {"username": "ab", "password": "secret1", "acceptedTerms": True, "acceptedPrivacy": True})
     expect(status == 400, "short username rejected")
+    status, body = request("POST", "/users/register", {"username": "carol_" + suffix, "password": "secret1", "acceptedTerms": True})
+    expect(status == 400, "privacy consent required")
 
-    status, body = request("POST", "/users/register", {"username": alice_name, "password": "secret1"})
+    status, body = request("POST", "/users/register", {"username": alice_name, "password": "secret1", "acceptedTerms": True, "acceptedPrivacy": True})
     expect(status == 200 and body.get("success"), f"register alice: {body}")
-    status, body = request("POST", "/users/register", {"username": bob_name, "password": "secret2"})
+    status, body = request("POST", "/users/register", {"username": bob_name, "password": "secret2", "acceptedTerms": True, "acceptedPrivacy": True})
     expect(status == 200 and body.get("success"), f"register bob: {body}")
-    status, body = request("POST", "/users/register", {"username": alice_name, "password": "secret1"})
+    status, body = request("POST", "/users/register", {"username": alice_name, "password": "secret1", "acceptedTerms": True, "acceptedPrivacy": True})
     expect(status == 400, "duplicate username")
 
     status, body = request("POST", "/users/login", {"username": alice_name, "password": "nope"})
@@ -152,6 +154,37 @@ def run_suite(label):
     expect(status == 200 and created.get("success"), f"restore missing account: {created}")
     status, restored_login = request("POST", "/users/login", {"username": restored, "password": "ownerpw1"})
     expect(status == 200, f"login restored account: {restored_login}")
+    restored_token = restored_login["token"]
+    status, blocked_post = request("POST", "/posts/create", {"text": "no terms yet"}, restored_token)
+    expect(status == 400, "posting requires terms")
+    status, _ = request("POST", "/users/accept-terms", {}, restored_token)
+    expect(status == 200, "accept terms")
+
+    status, report = request(
+        "POST", "/reports",
+        {"targetType": "post", "targetId": post_id, "targetUsername": alice_name, "reason": "spam"},
+        bob_token,
+    )
+    expect(status == 200, f"report: {report}")
+    status, blocked = request("POST", "/users/block", {"username": alice_name}, bob_token)
+    expect(status == 200, f"block: {blocked}")
+    status, feed_after_block = request("GET", "/posts/list", token=bob_token)
+    expect(all(p.get("author") != alice_name for p in feed_after_block.get("posts", [])), "blocked author hidden")
+    status, dm_blocked = request("POST", "/messages/send", {"recipient": alice_name, "text": "nope"}, bob_token)
+    expect(status == 400, "blocked dm rejected")
+
+    status, reports = request("GET", "/admin/reports", admin_key=admin_key)
+    expect(status == 200 and reports.get("reports"), f"admin reports: {reports}")
+    status, hidden = request("POST", "/admin/content/hide", {"targetType": "post", "targetId": post_id}, admin_key=admin_key)
+    expect(status == 200, f"hide post: {hidden}")
+
+    victim = "dave_" + suffix
+    status, _ = request("POST", "/users/register", {"username": victim, "password": "secret9", "acceptedTerms": True, "acceptedPrivacy": True})
+    expect(status == 200, "register delete victim")
+    status, deleted = request("POST", "/account/delete-with-password", {"username": victim, "password": "secret9"})
+    expect(status == 200, f"web delete: {deleted}")
+    status, gone = request("POST", "/users/login", {"username": victim, "password": "secret9"})
+    expect(status == 401, "deleted account cannot login")
     print(f"PASS {label}")
 
 
@@ -179,6 +212,7 @@ def compile_server():
     sources = [
         "PasswordHasher.java",
         "Validation.java",
+        "PolicyVersions.java",
         "Models.java",
         "DataStore.java",
         "FileDataStore.java",

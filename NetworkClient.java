@@ -97,6 +97,8 @@ public class NetworkClient {
         JsonObject body = new JsonObject();
         body.addProperty("username", username);
         body.addProperty("password", password);
+        body.addProperty("acceptedTerms", true);
+        body.addProperty("acceptedPrivacy", true);
         String response = sendRequest("POST", api("/users/register"), body.toString(), false);
         JsonObject result = JsonParser.parseString(response).getAsJsonObject();
         return result.get("success").getAsBoolean();
@@ -115,6 +117,10 @@ public class NetworkClient {
             return result.getAsJsonObject("user");
         }
         return null;
+    }
+
+    public static void acceptTerms() throws Exception {
+        sendRequest("POST", api("/users/accept-terms"), "{}", true);
     }
 
     public static void logoutUser() {
@@ -177,7 +183,7 @@ public class NetworkClient {
     }
 
     public static JsonArray listPosts() throws Exception {
-        String response = sendRequest("GET", api("/posts/list"), "", false);
+        String response = sendRequest("GET", api("/posts/list"), "", authToken != null);
         JsonObject result = JsonParser.parseString(response).getAsJsonObject();
         if (result.get("success").getAsBoolean()) {
             return result.getAsJsonArray("posts");

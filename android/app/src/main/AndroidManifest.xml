@@ -16,16 +16,19 @@
         <activity
             android:name=".LoginActivity"
             android:exported="true"
-            android:windowSoftInputMode="adjustResize">
+            android:windowSoftInputMode="adjustNothing">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <activity android:name=".SignupActivity" android:exported="false" />
-        <activity android:name=".FeedActivity" android:exported="false" />
-        <activity android:name=".CommentsActivity" android:exported="false" />
-        <activity android:name=".MessagesActivity" android:exported="false" />
-        <activity android:name=".ConversationActivity" android:exported="false" />
+        <activity android:name=".SignupActivity" android:exported="false" android:windowSoftInputMode="adjustNothing" />
+        <activity android:name=".FeedActivity" android:exported="false" android:windowSoftInputMode="adjustNothing" />
+        <activity android:name=".CommentsActivity" android:exported="false" android:windowSoftInputMode="adjustNothing" />
+        <activity android:name=".MessagesActivity" android:exported="false" android:windowSoftInputMode="adjustNothing" />
+        <activity android:name=".ConversationActivity" android:exported="false" android:windowSoftInputMode="adjustNothing" />
+        <activity android:name=".TermsActivity" android:exported="false" android:windowSoftInputMode="adjustNothing" />
+        <activity android:name=".PrivacyActivity" android:exported="false" android:windowSoftInputMode="adjustNothing" />
+        <activity android:name=".AccountActivity" android:exported="false" android:windowSoftInputMode="adjustNothing" />
     </application>
 </manifest>

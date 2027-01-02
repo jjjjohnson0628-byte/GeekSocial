@@ -28,8 +28,13 @@ public class FileDataStore implements DataStore {
     private List<Models.PostRecord> posts = new ArrayList<>();
     private List<Models.MessageRecord> messages = new ArrayList<>();
     private Map<String, Models.SessionRecord> sessions = new LinkedHashMap<>();
+    private List<Models.BlockRecord> blocks = new ArrayList<>();
+    private List<Models.ReportRecord> reports = new ArrayList<>();
+    private List<Models.DeletionRequestRecord> deletionRequests = new ArrayList<>();
     private int nextPostId = 1;
     private int nextMessageId = 1;
+    private int nextReportId = 1;
+    private int nextDeletionId = 1;
 
     public FileDataStore(File dir) {
         this.dir = dir;
@@ -45,6 +50,15 @@ public class FileDataStore implements DataStore {
             posts = readList("posts.json", new TypeToken<List<Models.PostRecord>>(){}.getType());
             messages = readList("messages.json", new TypeToken<List<Models.MessageRecord>>(){}.getType());
             sessions = readMap("sessions.json", new TypeToken<Map<String, Models.SessionRecord>>(){}.getType());
+            blocks = readList("blocks.json", new TypeToken<List<Models.BlockRecord>>(){}.getType());
+            reports = readList("reports.json", new TypeToken<List<Models.ReportRecord>>(){}.getType());
+            deletionRequests = readList("deletion-requests.json", new TypeToken<List<Models.DeletionRequestRecord>>(){}.getType());
+            for (Models.ReportRecord report : reports) {
+                if (report.id >= nextReportId) nextReportId = report.id + 1;
+            }
+            for (Models.DeletionRequestRecord request : deletionRequests) {
+                if (request.id >= nextDeletionId) nextDeletionId = request.id + 1;
+            }
             for (Models.UserRecord user : users.values()) {
                 if (user.followers == null) user.followers = new ArrayList<>();
                 if (user.following == null) user.following = new ArrayList<>();
@@ -54,6 +68,9 @@ public class FileDataStore implements DataStore {
                 if (post.likes == null) post.likes = new ArrayList<>();
                 if (post.comments == null) post.comments = new ArrayList<>();
                 if (post.id >= nextPostId) nextPostId = post.id + 1;
+                for (Models.CommentRecord comment : post.comments) {
+                    if (comment == null) continue;
+                }
             }
             for (Models.MessageRecord message : messages) {
                 if (message.id >= nextMessageId) nextMessageId = message.id + 1;
@@ -178,7 +195,7 @@ public class FileDataStore implements DataStore {
         synchronized (lock) {
             List<Models.PostRecord> copy = new ArrayList<>();
             for (Models.PostRecord post : posts) {
-                copy.add(copyPost(post));
+                if (!post.hidden) copy.add(copyPost(post));
             }
             return copy;
         }
@@ -187,8 +204,12 @@ public class FileDataStore implements DataStore {
     @Override
     public Models.PostRecord getPostByIndex(int index) {
         synchronized (lock) {
-            if (index < 0 || index >= posts.size()) return null;
-            return copyPost(posts.get(index));
+            List<Models.PostRecord> visible = new ArrayList<>();
+            for (Models.PostRecord post : posts) {
+                if (!post.hidden) visible.add(post);
+            }
+            if (index < 0 || index >= visible.size()) return null;
+            return copyPost(visible.get(index));
         }
     }
 
@@ -196,7 +217,7 @@ public class FileDataStore implements DataStore {
     public Models.PostRecord getPostById(int id) {
         synchronized (lock) {
             for (Models.PostRecord post : posts) {
-                if (post.id == id) return copyPost(post);
+                if (post.id == id && !post.hidden) return copyPost(post);
             }
             return null;
         }
@@ -358,6 +379,205 @@ public class FileDataStore implements DataStore {
     }
 
     @Override
+    public void acceptTerms(String username) {
+        synchronized (lock) {
+            Models.UserRecord user = users.get(username);
+            if (user == null) throw new IllegalArgumentException("User not found");
+            long now = System.currentTimeMillis();
+            user.termsAcceptedAt = now;
+            user.privacyAcceptedAt = now;
+            user.acceptedPolicyVersion = PolicyVersions.CURRENT;
+            saveUsers();
+        }
+    }
+
+    @Override
+    public boolean hasAcceptedTerms(String username) {
+        synchronized (lock) {
+            return PolicyVersions.isCurrent(users.get(username));
+        }
+    }
+
+    @Override
+    public void setBanned(String username, boolean banned) {
+        synchronized (lock) {
+            Models.UserRecord user = users.get(username);
+            if (user == null) throw new IllegalArgumentException("User not found");
+            user.banned = banned;
+            saveUsers();
+            if (banned) deleteSessionsForUser(username);
+        }
+    }
+
+    @Override
+    public void blockUser(String blocker, String blocked) {
+        synchronized (lock) {
+            if (blocker.equals(blocked)) throw new IllegalArgumentException("You cannot block yourself");
+            if (!users.containsKey(blocked)) throw new IllegalArgumentException("User not found");
+            for (Models.BlockRecord block : blocks) {
+                if (block.blocker.equals(blocker) && block.blocked.equals(blocked)) return;
+            }
+            Models.BlockRecord block = new Models.BlockRecord();
+            block.blocker = blocker;
+            block.blocked = blocked;
+            blocks.add(block);
+            saveBlocks();
+        }
+    }
+
+    @Override
+    public void unblockUser(String blocker, String blocked) {
+        synchronized (lock) {
+            blocks.removeIf(block -> block.blocker.equals(blocker) && block.blocked.equals(blocked));
+            saveBlocks();
+        }
+    }
+
+    @Override
+    public boolean isBlocked(String blocker, String blocked) {
+        synchronized (lock) {
+            for (Models.BlockRecord block : blocks) {
+                if (block.blocker.equals(blocker) && block.blocked.equals(blocked)) return true;
+            }
+            return false;
+        }
+    }
+
+    @Override
+    public boolean isBlockedEitherWay(String user1, String user2) {
+        return isBlocked(user1, user2) || isBlocked(user2, user1);
+    }
+
+    @Override
+    public List<String> listBlocked(String blocker) {
+        synchronized (lock) {
+            List<String> result = new ArrayList<>();
+            for (Models.BlockRecord block : blocks) {
+                if (block.blocker.equals(blocker)) result.add(block.blocked);
+            }
+            return result;
+        }
+    }
+
+    @Override
+    public Models.ReportRecord addReport(Models.ReportRecord report) {
+        synchronized (lock) {
+            report.id = nextReportId++;
+            report.status = "open";
+            report.createdAt = System.currentTimeMillis();
+            reports.add(report);
+            saveReports();
+            return report;
+        }
+    }
+
+    @Override
+    public List<Models.ReportRecord> listReports() {
+        synchronized (lock) {
+            return new ArrayList<>(reports);
+        }
+    }
+
+    @Override
+    public void resolveReport(int reportId, String status) {
+        synchronized (lock) {
+            for (Models.ReportRecord report : reports) {
+                if (report.id == reportId) {
+                    report.status = status;
+                    saveReports();
+                    return;
+                }
+            }
+            throw new IllegalArgumentException("Report not found");
+        }
+    }
+
+    @Override
+    public void hidePost(int postId) {
+        synchronized (lock) {
+            requirePost(postId).hidden = true;
+            savePosts();
+        }
+    }
+
+    @Override
+    public void hideComment(int postId, long commentTimestamp) {
+        synchronized (lock) {
+            Models.PostRecord post = requirePost(postId);
+            for (Models.CommentRecord comment : post.comments) {
+                if (comment.timestamp == commentTimestamp) {
+                    comment.hidden = true;
+                    savePosts();
+                    return;
+                }
+            }
+            throw new IllegalArgumentException("Comment not found");
+        }
+    }
+
+    @Override
+    public void deleteAccount(String username) {
+        synchronized (lock) {
+            if (!users.containsKey(username)) throw new IllegalArgumentException("User not found");
+            users.remove(username);
+            for (Models.UserRecord user : users.values()) {
+                user.followers.remove(username);
+                user.following.remove(username);
+            }
+            posts.removeIf(post -> username.equals(post.author));
+            for (Models.PostRecord post : posts) {
+                post.likes.remove(username);
+                post.comments.removeIf(comment -> username.equals(comment.author));
+            }
+            messages.removeIf(message -> username.equals(message.sender) || username.equals(message.recipient));
+            blocks.removeIf(block -> username.equals(block.blocker) || username.equals(block.blocked));
+            sessions.entrySet().removeIf(entry -> username.equals(entry.getValue().username));
+            saveUsers();
+            savePosts();
+            saveMessages();
+            saveBlocks();
+            saveSessions();
+        }
+    }
+
+    @Override
+    public Models.DeletionRequestRecord addDeletionRequest(String username, String contact, String details) {
+        synchronized (lock) {
+            Models.DeletionRequestRecord request = new Models.DeletionRequestRecord();
+            request.id = nextDeletionId++;
+            request.username = username;
+            request.contact = contact;
+            request.details = details;
+            request.status = "open";
+            request.createdAt = System.currentTimeMillis();
+            deletionRequests.add(request);
+            saveDeletionRequests();
+            return request;
+        }
+    }
+
+    @Override
+    public List<Models.DeletionRequestRecord> listDeletionRequests() {
+        synchronized (lock) {
+            return new ArrayList<>(deletionRequests);
+        }
+    }
+
+    @Override
+    public void resolveDeletionRequest(int requestId, String status) {
+        synchronized (lock) {
+            for (Models.DeletionRequestRecord request : deletionRequests) {
+                if (request.id == requestId) {
+                    request.status = status;
+                    saveDeletionRequests();
+                    return;
+                }
+            }
+            throw new IllegalArgumentException("Deletion request not found");
+        }
+    }
+
+    @Override
     public String storageName() {
         return "local-files:" + dir.getAbsolutePath();
     }
@@ -375,6 +595,10 @@ public class FileDataStore implements DataStore {
         copy.displayName = user.displayName;
         copy.passwordHash = user.passwordHash;
         copy.profilePhoto = user.profilePhoto;
+        copy.termsAcceptedAt = user.termsAcceptedAt;
+        copy.privacyAcceptedAt = user.privacyAcceptedAt;
+        copy.acceptedPolicyVersion = user.acceptedPolicyVersion;
+        copy.banned = user.banned;
         copy.followers = new ArrayList<>(user.followers);
         copy.following = new ArrayList<>(user.following);
         return copy;
@@ -387,8 +611,12 @@ public class FileDataStore implements DataStore {
         copy.text = post.text;
         copy.media = post.media;
         copy.timestamp = post.timestamp;
+        copy.hidden = post.hidden;
         copy.likes = new ArrayList<>(post.likes);
-        copy.comments = new ArrayList<>(post.comments);
+        copy.comments = new ArrayList<>();
+        for (Models.CommentRecord comment : post.comments) {
+            if (comment != null && !comment.hidden) copy.comments.add(comment);
+        }
         return copy;
     }
 
@@ -418,6 +646,9 @@ public class FileDataStore implements DataStore {
     private void savePosts() { write("posts.json", posts); }
     private void saveMessages() { write("messages.json", messages); }
     private void saveSessions() { write("sessions.json", sessions); }
+    private void saveBlocks() { write("blocks.json", blocks); }
+    private void saveReports() { write("reports.json", reports); }
+    private void saveDeletionRequests() { write("deletion-requests.json", deletionRequests); }
 
     private void write(String name, Object value) {
         File file = new File(dir, name);

@@ -1,43 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/feedRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/back"
     android:orientation="vertical">
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:background="@color/accent1"
-        android:orientation="horizontal"
-        android:padding="8dp">
-
-        <Button
-            android:id="@+id/messagesBtn"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:background="@color/messages_btn"
-            android:text="@string/messages"
-            android:textColor="@color/white" />
-
-        <Button
-            android:id="@+id/refreshBtn"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
-            android:background="@color/fore"
-            android:text="@string/refresh"
-            android:textColor="@color/black" />
-
-        <Button
-            android:id="@+id/logoutBtn"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
-            android:background="@color/fore"
-            android:text="@string/logout"
-            android:textColor="@color/black" />
-    </LinearLayout>
 
     <TextView
         android:id="@+id/status"
@@ -60,6 +27,7 @@
     </ScrollView>
 
     <LinearLayout
+        android:id="@+id/feedComposer"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="horizontal"
@@ -82,7 +50,10 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:background="@color/fore"
+            android:minHeight="48dp"
             android:text="@string/post"
             android:textColor="@color/white" />
     </LinearLayout>
+
+    <include layout="@layout/bottom_nav" />
 </LinearLayout>

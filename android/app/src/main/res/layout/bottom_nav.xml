@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/bottomNav"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@color/back"
+    android:orientation="horizontal"
+    android:paddingLeft="4dp"
+    android:paddingRight="4dp"
+    android:paddingTop="6dp"
+    android:paddingBottom="6dp">
+
+    <Button
+        android:id="@+id/feedBtn"
+        style="@style/BottomNavButton"
+        android:layout_width="0dp"
+        android:layout_weight="1"
+        android:text="Feed" />
+
+    <Button
+        android:id="@+id/messagesBtn"
+        style="@style/BottomNavButton"
+        android:layout_width="0dp"
+        android:layout_weight="1"
+        android:text="Msgs" />
+
+    <Button
+        android:id="@+id/refreshBtn"
+        style="@style/BottomNavButton"
+        android:layout_width="0dp"
+        android:layout_weight="1"
+        android:text="@string/refresh" />
+
+    <Button
+        android:id="@+id/accountBtn"
+        style="@style/BottomNavButton"
+        android:layout_width="0dp"
+        android:layout_weight="1"
+        android:text="Account" />
+
+    <Button
+        android:id="@+id/logoutBtn"
+        style="@style/BottomNavButton"
+        android:layout_width="0dp"
+        android:layout_weight="1"
+        android:text="@string/logout" />
+</LinearLayout>
