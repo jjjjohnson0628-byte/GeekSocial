@@ -25,6 +25,7 @@ public class MessagesActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_messages);
+        InsetHelper.apply(this, findViewById(R.id.messagesRoot));
         spinner = findViewById(R.id.userSpinner);
         contactList = findViewById(R.id.contactList);
         findViewById(R.id.openBtn).setOnClickListener(v -> {

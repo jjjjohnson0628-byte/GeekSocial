@@ -12,6 +12,7 @@ public class AccountActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_account);
+        InsetHelper.apply(this, findViewById(R.id.accountRoot));
         EditText password = findViewById(R.id.password);
         TextView status = findViewById(R.id.status);
         findViewById(R.id.termsBtn).setOnClickListener(v -> startActivity(new Intent(this, TermsActivity.class)));

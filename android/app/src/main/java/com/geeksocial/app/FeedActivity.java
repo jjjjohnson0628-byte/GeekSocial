@@ -28,6 +28,7 @@ public class FeedActivity extends AppCompatActivity {
             return;
         }
         setContentView(R.layout.activity_feed);
+        InsetHelper.apply(this, findViewById(R.id.feedRoot));
         // Existing sessions still need the current Terms and Privacy Policy.
         new Thread(() -> {
             try {
@@ -128,13 +129,14 @@ public class FeedActivity extends AppCompatActivity {
             int commentCount = comments == null ? 0 : comments.length();
             int postId = post.optInt("id");
 
-            LinearLayout actions = new LinearLayout(this);
-            actions.setOrientation(LinearLayout.HORIZONTAL);
+            FlowLayout actions = new FlowLayout(this);
 
             Button likeBtn = new Button(this);
             likeBtn.setText("❤ " + likeCount + (liked ? " (Liked)" : ""));
             likeBtn.setBackgroundColor(Color.parseColor(liked ? "#388E3C" : "#1B5E20"));
             likeBtn.setTextColor(Color.parseColor("#40245E"));
+            likeBtn.setMinHeight(dp(48));
+            setActionMargins(likeBtn);
             boolean alreadyLiked = liked;
             likeBtn.setOnClickListener(v -> new Thread(() -> {
                 try {
@@ -151,6 +153,8 @@ public class FeedActivity extends AppCompatActivity {
             commentBtn.setText("Comments " + commentCount);
             commentBtn.setBackgroundColor(Color.parseColor("#388E3C"));
             commentBtn.setTextColor(Color.parseColor("#40245E"));
+            commentBtn.setMinHeight(dp(48));
+            setActionMargins(commentBtn);
             commentBtn.setOnClickListener(v -> {
                 Intent intent = new Intent(this, CommentsActivity.class);
                 intent.putExtra("postId", postId);
@@ -164,6 +168,8 @@ public class FeedActivity extends AppCompatActivity {
                 reportBtn.setText("Report");
                 reportBtn.setBackgroundColor(Color.parseColor("#1B5E20"));
                 reportBtn.setTextColor(Color.parseColor("#40245E"));
+                reportBtn.setMinHeight(dp(48));
+                setActionMargins(reportBtn);
                 reportBtn.setOnClickListener(v -> promptReport("post", postId, post.optString("author")));
                 actions.addView(reportBtn);
 
@@ -171,6 +177,8 @@ public class FeedActivity extends AppCompatActivity {
                 blockBtn.setText("Block");
                 blockBtn.setBackgroundColor(Color.parseColor("#1B5E20"));
                 blockBtn.setTextColor(Color.parseColor("#40245E"));
+                blockBtn.setMinHeight(dp(48));
+                setActionMargins(blockBtn);
                 String authorName = post.optString("author");
                 blockBtn.setOnClickListener(v -> new Thread(() -> {
                     try {
@@ -197,6 +205,17 @@ public class FeedActivity extends AppCompatActivity {
 
             feedList.addView(card);
         }
+    }
+
+    private void setActionMargins(Button button) {
+        FlowLayout.MarginLayoutParams params = new FlowLayout.MarginLayoutParams(
+                FlowLayout.LayoutParams.WRAP_CONTENT, FlowLayout.LayoutParams.WRAP_CONTENT);
+        params.setMargins(0, 0, dp(8), dp(4));
+        button.setLayoutParams(params);
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
     private void promptReport(String type, int targetId, String targetUsername) {

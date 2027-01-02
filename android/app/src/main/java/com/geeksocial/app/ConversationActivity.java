@@ -21,6 +21,7 @@ public class ConversationActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_conversation);
+        InsetHelper.apply(this, findViewById(R.id.conversationRoot));
         other = getIntent().getStringExtra("other");
         ((TextView) findViewById(R.id.title)).setText(other);
         thread = findViewById(R.id.thread);

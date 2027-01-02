@@ -21,6 +21,7 @@ public class CommentsActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_comments);
+        InsetHelper.apply(this, findViewById(R.id.commentsRoot));
         postId = getIntent().getIntExtra("postId", -1);
         ((TextView) findViewById(R.id.postText)).setText(getIntent().getStringExtra("postText"));
         commentList = findViewById(R.id.commentList);

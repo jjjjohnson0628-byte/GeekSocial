@@ -18,6 +18,7 @@ public class LoginActivity extends AppCompatActivity {
             return;
         }
         setContentView(R.layout.activity_login);
+        InsetHelper.apply(this, findViewById(R.id.loginRoot));
 
         EditText username = findViewById(R.id.username);
         EditText password = findViewById(R.id.password);

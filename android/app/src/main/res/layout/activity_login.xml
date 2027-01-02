@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/loginRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/back"
@@ -62,18 +63,20 @@
         <Button
             android:id="@+id/loginBtn"
             android:layout_width="200dp"
-            android:layout_height="48dp"
+            android:layout_height="wrap_content"
             android:layout_marginTop="20dp"
             android:background="@color/fore"
+            android:minHeight="48dp"
             android:text="@string/login"
             android:textColor="@color/back" />
 
         <Button
             android:id="@+id/signupBtn"
             android:layout_width="200dp"
-            android:layout_height="44dp"
+            android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
             android:background="@color/fore"
+            android:minHeight="48dp"
             android:text="@string/signup"
             android:textColor="@color/back" />
 
